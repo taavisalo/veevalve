@@ -350,7 +350,7 @@ Recommended setup:
 - Add repository secrets:
   - `SYNC_API_URL` (for example `https://api.example.com/water-quality/sync`)
   - `SYNC_API_TOKEN` (must match API `SYNC_API_TOKEN`)
-- Schedule currently runs every 30 minutes (`21,51 * * * *`) and can also be run manually with `workflow_dispatch`
+- Schedule currently runs every 30 minutes (`21,51 * * * *`) and can also be run manually with `workflow_dispatch`. Changes to the sync workflow on `main` trigger an immediate run
 
 The job fails on missing credentials, invalid responses or nonzero `feedsFailed`. Missing annual files are counted separately. Use the final HTTPS endpoint URL without redirects. GitHub may disable public repository schedules after 60 days without activity. Check [Sync API Data](https://github.com/taavisalo/veevalve/actions/workflows/api-sync.yml), enable it if disabled, and run it manually after a gap. For unattended operation beyond that limit, use an independent scheduler with the same authenticated POST.
 
