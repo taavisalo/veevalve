@@ -29,8 +29,3 @@ allowBuilds:
   esbuild: true
   prisma: true
   sharp: true
-
-# Prisma 7.10.1 pins older tooling dependencies. Remove when Prisma updates them.
-overrides:
-  '@prisma/config@7.10.1>effect': 3.22.6
-  'prisma@7.10.1>mysql2': 3.27.0
