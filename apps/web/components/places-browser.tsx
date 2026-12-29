@@ -2,6 +2,7 @@
 
 import {
   calculateDistanceMeters,
+  createLiveRefresh,
   fuzzySuggestionThreshold,
   normalizeFuzzyText,
   scoreFuzzyMatch,
@@ -32,7 +33,6 @@ import {
 } from '../lib/favorite-status-notifications-storage';
 import {
   getFavoritePlacesFetchPolicy,
-  getPlaceMetricsFetchPolicy,
   shouldRevalidateInitialPlaces,
 } from '../lib/place-fetch-policy';
 import {
@@ -223,14 +223,7 @@ interface Suggestion {
 }
 
 type NearbySearchStatus =
-  | 'idle'
-  | 'requesting'
-  | 'ready'
-  | 'unsupported'
-  | 'denied'
-  | 'unavailable'
-  | 'timeout'
-  | 'error';
+  'idle' | 'requesting' | 'ready' | 'unsupported' | 'denied' | 'unavailable' | 'timeout' | 'error';
 
 type FavoritesRefreshStatus = 'idle' | 'updating' | 'updated';
 
@@ -453,6 +446,7 @@ export const PlacesBrowser = ({
   const [notificationsSyncing, setNotificationsSyncing] = useState(false);
   const [notificationsError, setNotificationsError] = useState<string | null>(null);
 
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const isInitialRender = useRef(true);
   const didRunMetricsPreferenceSyncRef = useRef(false);
   const didRunThemePreferenceSyncRef = useRef(false);
@@ -554,7 +548,7 @@ export const PlacesBrowser = ({
       signal: controller.signal,
     })
       .then((nextPlaces) => {
-        setPlaces(nextPlaces);
+        if (!controller.signal.aborted) setPlaces(nextPlaces);
       })
       .catch((fetchError: unknown) => {
         if (controller.signal.aborted) {
@@ -577,6 +571,7 @@ export const PlacesBrowser = ({
   }, [
     debouncedSearch,
     initialNowIso,
+    refreshVersion,
     locale,
     nearbyOrigin,
     nearbyStatus,
@@ -585,7 +580,12 @@ export const PlacesBrowser = ({
   ]);
 
   useEffect(() => {
+    const refresh = createLiveRefresh(() => {
+      setRefreshVersion((version) => version + 1);
+      setMetricsLoaded(false);
+    });
     const syncReferenceTime = () => {
+      refresh(document.visibilityState === 'visible');
       setReferenceTimeIso(new Date().toISOString());
     };
     const syncVisibleReferenceTime = () => {
@@ -623,21 +623,15 @@ export const PlacesBrowser = ({
     }
 
     let cancelled = false;
-    const placeMetricsFetchPolicy = getPlaceMetricsFetchPolicy();
     setMetricsLoading(true);
     void loadFetchPlaceMetricsModule()
-      .then(({ fetchPlaceMetrics }) =>
-        fetchPlaceMetrics({
-          cacheMode: placeMetricsFetchPolicy.cacheMode,
-          revalidateSeconds: placeMetricsFetchPolicy.revalidateSeconds,
-        }),
-      )
+      .then(({ fetchPlaceMetrics }) => fetchPlaceMetrics())
       .then((nextMetrics) => {
         if (cancelled) {
           return;
         }
 
-        setMetrics(nextMetrics);
+        if (nextMetrics.totalEntries > 0) setMetrics(nextMetrics);
         setMetricsLoaded(true);
       })
       .catch((fetchError: unknown) => {
@@ -888,6 +882,7 @@ export const PlacesBrowser = ({
     favoritesHydrated,
     favoritesVisible,
     locale,
+    refreshVersion,
     showFavoritesUpdatedStatus,
   ]);
 

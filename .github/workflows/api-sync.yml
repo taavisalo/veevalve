@@ -3,7 +3,7 @@ name: Sync API Data
 on:
   workflow_dispatch:
   schedule:
-    - cron: '17,47 * * * *'
+    - cron: '21,51 * * * *'
 
 permissions:
   contents: read
@@ -12,10 +12,10 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency: water-quality-sync
 
     steps:
       - name: Preflight secrets
-        id: preflight
         env:
           SYNC_API_URL: ${{ secrets.SYNC_API_URL }}
           SYNC_API_TOKEN: ${{ secrets.SYNC_API_TOKEN }}
@@ -29,14 +29,10 @@ jobs:
           done
 
           if [ "$missing" -eq 1 ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Skipping sync because SYNC_API_URL or SYNC_API_TOKEN is missing."
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 1
           fi
 
       - name: Trigger sync endpoint
-        if: steps.preflight.outputs.skip != 'true'
         env:
           SYNC_API_URL: ${{ secrets.SYNC_API_URL }}
           SYNC_API_TOKEN: ${{ secrets.SYNC_API_TOKEN }}
@@ -44,7 +40,7 @@ jobs:
           set -eu
 
           response_file="$(mktemp)"
-          status_code="$(curl --silent --show-error --location --max-time 120 \
+          status_code="$(curl --silent --show-error --max-time 330 \
             --output "$response_file" \
             --write-out '%{http_code}' \
             --request POST "$SYNC_API_URL" \
@@ -61,3 +57,7 @@ jobs:
             echo "Sync failed"
             exit 1
           fi
+          jq -e '.feedsChecked > 0 and .feedsFailed == 0' "$response_file" >/dev/null || {
+            echo "Sync returned an invalid summary or reported failed feeds"
+            exit 1
+          }

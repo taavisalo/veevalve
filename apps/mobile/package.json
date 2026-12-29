@@ -21,19 +21,19 @@
     "@react-native-async-storage/async-storage": "^2.2.0",
     "@veevalve/core": "workspace:*",
     "@veevalve/ui": "workspace:*",
-    "expo": "~56.0.12",
-    "expo-constants": "~56.0.18",
-    "expo-dev-client": "~56.0.20",
+    "expo": "~56.0.24",
+    "expo-constants": "~56.0.27",
+    "expo-dev-client": "~56.0.28",
     "expo-status-bar": "~56.0.4",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-native": "0.85.3",
     "react-native-safe-area-context": "~5.7.0",
-    "react-native-web": "^0.21.2"
+    "react-native-web": "^0.21.4"
   },
   "devDependencies": {
-    "@types/react": "~19.2.17",
-    "babel-preset-expo": "~56.0.15",
-    "vitest": "^4.1.9"
+    "@types/react": "~19.2.18",
+    "babel-preset-expo": "~56.0.21",
+    "vitest": "^4.1.12"
   }
 }

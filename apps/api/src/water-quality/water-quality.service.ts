@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
@@ -35,11 +35,13 @@ const DEFAULT_BEACH_SAMPLES_URL_TEMPLATE =
 const DEFAULT_POOL_LOCATIONS_URL = 'https://vtiav.sm.ee/index.php/opendata/basseinid.xml';
 const DEFAULT_POOL_FACILITIES_URL = 'https://vtiav.sm.ee/index.php/opendata/ujulad.xml';
 const DEFAULT_BEACH_LOCATIONS_URL = 'https://vtiav.sm.ee/index.php/opendata/supluskohad.xml';
+// Legacy hashes were saved before import and cannot prove completion.
+const COMPLETED_HASH_PREFIX = 'v2:';
 const DEFAULT_SAMPLE_YEARS_BACK = 1;
 const DEFAULT_ALLOWED_FEED_HOSTS = ['vtiav.sm.ee'];
 const UNKNOWN_MUNICIPALITY = 'Teadmata';
 const DEFAULT_FEED_FETCH_TIMEOUT_MS = 20_000;
-const DEFAULT_MAX_FEED_BYTES = 10 * 1024 * 1024; // 10 MiB
+const DEFAULT_MAX_FEED_BYTES = 32 * 1024 * 1024; // 32 MiB
 
 interface FeedDescriptor {
   fileKind: SourceFileKind;
@@ -48,7 +50,7 @@ interface FeedDescriptor {
 }
 
 type FeedFetchResult =
-  | { status: 'changed'; descriptor: FeedDescriptor; xml: string }
+  | { status: 'changed'; descriptor: FeedDescriptor; xml: string; commit: () => Promise<void> }
   | { status: 'not-modified'; descriptor: FeedDescriptor }
   | { status: 'not-found'; descriptor: FeedDescriptor }
   | { status: 'skipped'; descriptor: FeedDescriptor }
@@ -72,6 +74,7 @@ interface FetchLikeResponse {
 
 export interface SyncSummary {
   feedsChecked: number;
+  feedsFailed: number;
   feedsChanged: number;
   feedsUnchanged: number;
   feedsNotFound: number;
@@ -112,6 +115,19 @@ interface ExistingLatestStatusRow {
   sourceUrl: string;
 }
 
+function matchesFields<T extends object>(stored: T | undefined, fields: Partial<T>): boolean {
+  return (
+    !!stored &&
+    (Object.keys(fields) as (keyof T)[]).every((key) => {
+      const value = stored[key];
+      const next = fields[key];
+      return value instanceof Date && next instanceof Date
+        ? value.getTime() === next.getTime()
+        : value === next;
+    })
+  );
+}
+
 @Injectable()
 export class WaterQualityService {
   private readonly logger = new Logger(WaterQualityService.name);
@@ -141,7 +157,7 @@ export class WaterQualityService {
     private readonly webPushService: WebPushService,
   ) {}
 
-  @Cron('17,47 * * * *')
+  @Cron('21,51 * * * *')
   async scheduledSync(): Promise<void> {
     if (!this.internalSyncCronEnabled) {
       if (!this.hasLoggedDisabledInternalCron) {
@@ -179,6 +195,7 @@ export class WaterQualityService {
     const force = options.force ?? true;
     const summary: SyncSummary = {
       feedsChecked: 0,
+      feedsFailed: 0,
       feedsChanged: 0,
       feedsUnchanged: 0,
       feedsNotFound: 0,
@@ -190,6 +207,7 @@ export class WaterQualityService {
     };
 
     const affectedPlaceIds = new Set<string>();
+    const pendingSamples: Array<() => Promise<void>> = [];
 
     for (const descriptor of this.buildFeedDescriptors()) {
       summary.feedsChecked += 1;
@@ -197,45 +215,32 @@ export class WaterQualityService {
 
       if (fetchResult.status === 'changed') {
         summary.feedsChanged += 1;
+        const { xml, commit } = fetchResult;
         if (descriptor.fileKind === SourceFileKind.POOL_FACILITIES) {
-          const rows = parsePoolFacilitiesXml(fetchResult.xml);
-          summary.metadataRowsProcessed += await this.importPoolFacilities(rows);
+          summary.metadataRowsProcessed += await this.importPoolFacilities(
+            parsePoolFacilitiesXml(xml),
+          );
+        } else if (descriptor.fileKind === SourceFileKind.POOL_LOCATIONS) {
+          summary.metadataRowsProcessed += await this.importPoolLocations(
+            parsePoolLocationsXml(xml),
+          );
+        } else if (descriptor.fileKind === SourceFileKind.BEACH_LOCATIONS) {
+          summary.metadataRowsProcessed += await this.importBeachLocations(
+            parseBeachLocationsXml(xml),
+          );
+        } else {
+          const parse =
+            descriptor.fileKind === SourceFileKind.POOL_SAMPLES
+              ? parsePoolSamplesXml
+              : parseBeachSamplesXml;
+          const imported = await this.importSamples(parse(xml, descriptor.year, descriptor.url));
+          summary.sampleRowsProcessed += imported.processed;
+          summary.sampleRowsInserted += imported.inserted;
+          for (const id of imported.affectedPlaceIds) affectedPlaceIds.add(id);
+          pendingSamples.push(commit);
           continue;
         }
-
-        if (descriptor.fileKind === SourceFileKind.POOL_LOCATIONS) {
-          const rows = parsePoolLocationsXml(fetchResult.xml);
-          summary.metadataRowsProcessed += await this.importPoolLocations(rows);
-          continue;
-        }
-
-        if (descriptor.fileKind === SourceFileKind.BEACH_LOCATIONS) {
-          const rows = parseBeachLocationsXml(fetchResult.xml);
-          summary.metadataRowsProcessed += await this.importBeachLocations(rows);
-          continue;
-        }
-
-        if (descriptor.fileKind === SourceFileKind.POOL_SAMPLES) {
-          const rows = parsePoolSamplesXml(fetchResult.xml, descriptor.year, descriptor.url);
-          const importSummary = await this.importSamples(rows);
-          summary.sampleRowsProcessed += importSummary.processed;
-          summary.sampleRowsInserted += importSummary.inserted;
-          for (const placeId of importSummary.affectedPlaceIds) {
-            affectedPlaceIds.add(placeId);
-          }
-          continue;
-        }
-
-        if (descriptor.fileKind === SourceFileKind.BEACH_SAMPLES) {
-          const rows = parseBeachSamplesXml(fetchResult.xml, descriptor.year, descriptor.url);
-          const importSummary = await this.importSamples(rows);
-          summary.sampleRowsProcessed += importSummary.processed;
-          summary.sampleRowsInserted += importSummary.inserted;
-          for (const placeId of importSummary.affectedPlaceIds) {
-            affectedPlaceIds.add(placeId);
-          }
-        }
-
+        await commit();
         continue;
       }
 
@@ -245,7 +250,8 @@ export class WaterQualityService {
       }
 
       if (fetchResult.status === 'not-found') {
-        summary.feedsNotFound += 1;
+        if (descriptor.year === 0) summary.feedsFailed += 1;
+        else summary.feedsNotFound += 1;
         continue;
       }
 
@@ -254,12 +260,14 @@ export class WaterQualityService {
         continue;
       }
 
+      summary.feedsFailed += 1;
       this.logger.warn(
         `Skipping feed ${descriptor.fileKind} ${descriptor.year} after fetch error: ${fetchResult.error}`,
       );
     }
 
     summary.statusChanges = await this.refreshLatestStatuses(affectedPlaceIds);
+    for (const commit of pendingSamples) await commit();
     return summary;
   }
 
@@ -432,19 +440,23 @@ export class WaterQualityService {
       },
     });
 
-    if (!force && state?.lastCheckedAt) {
-      const elapsed = Date.now() - state.lastCheckedAt.getTime();
+    const completedState =
+      state?.contentHash?.startsWith(COMPLETED_HASH_PREFIX) && state.url === descriptor.url
+        ? state
+        : null;
+    if (!force && completedState?.lastCheckedAt && !completedState.lastError) {
+      const elapsed = Date.now() - completedState.lastCheckedAt.getTime();
       if (elapsed < this.feedIntervalMs(descriptor.fileKind)) {
         return { status: 'skipped', descriptor };
       }
     }
 
     const requestHeaders: Record<string, string> = {};
-    if (state?.etag) {
-      requestHeaders['If-None-Match'] = state.etag;
+    if (completedState?.etag) {
+      requestHeaders['If-None-Match'] = completedState.etag;
     }
-    if (state?.lastModified) {
-      requestHeaders['If-Modified-Since'] = state.lastModified;
+    if (completedState?.lastModified) {
+      requestHeaders['If-Modified-Since'] = completedState.lastModified;
     }
 
     let response: FetchLikeResponse;
@@ -465,7 +477,7 @@ export class WaterQualityService {
       return { status: 'error', descriptor, error: message };
     }
 
-    if (response.status === 304) {
+    if (response.status === 304 && completedState) {
       await this.recordFeedState({
         descriptor,
         statusCode: 304,
@@ -536,28 +548,54 @@ export class WaterQualityService {
       return { status: 'error', descriptor, error: message };
     }
 
-    const contentHash = createHash('sha256').update(xml).digest('hex');
+    const contentHash = COMPLETED_HASH_PREFIX + createHash('sha256').update(xml).digest('hex');
     const contentLength = Number.isFinite(parsedLength)
       ? parsedLength
       : Buffer.byteLength(xml, 'utf8');
-    const changed = state?.contentHash !== contentHash;
+    const changed = completedState?.contentHash !== contentHash;
+    const etag = response.headers.get('etag');
+    const lastModified = response.headers.get('last-modified');
+    const statusCode = response.status;
+    if (changed) {
+      // A timeout can kill the process without running catch/finally. Invalidate validators
+      // before writing any rows so even a reverted feed is replayed after interruption.
+      await this.recordFeedState({
+        descriptor,
+        statusCode,
+        error: 'Import incomplete',
+        etag: null,
+        lastModified: null,
+        contentHash: null,
+      });
+      return {
+        status: 'changed',
+        descriptor,
+        xml,
+        commit: () =>
+          this.recordFeedState({
+            descriptor,
+            statusCode,
+            error: null,
+            etag,
+            lastModified,
+            contentHash,
+            contentLength,
+            markChanged: true,
+          }),
+      };
+    }
 
     await this.recordFeedState({
       descriptor,
-      statusCode: response.status,
+      statusCode,
       error: null,
-      etag: response.headers.get('etag'),
-      lastModified: response.headers.get('last-modified'),
+      etag,
+      lastModified,
       contentHash,
       contentLength,
-      markChanged: changed,
     });
 
-    if (!changed) {
-      return { status: 'not-modified', descriptor };
-    }
-
-    return { status: 'changed', descriptor, xml };
+    return { status: 'not-modified', descriptor };
   }
 
   private async readResponseTextWithLimit(
@@ -634,7 +672,7 @@ export class WaterQualityService {
     error: string | null;
     etag?: string | null;
     lastModified?: string | null;
-    contentHash?: string;
+    contentHash?: string | null;
     contentLength?: number;
     markChanged?: boolean;
   }): Promise<void> {
@@ -649,26 +687,26 @@ export class WaterQualityService {
       },
       update: {
         url: args.descriptor.url,
-        lastStatusCode: args.statusCode ?? undefined,
+        lastStatusCode: args.statusCode,
         lastCheckedAt: now,
         lastChangedAt: args.markChanged ? now : undefined,
         lastError: args.error,
         etag: args.etag === undefined ? undefined : (args.etag ?? null),
         lastModified: args.lastModified === undefined ? undefined : (args.lastModified ?? null),
-        contentHash: args.contentHash ?? undefined,
+        contentHash: args.contentHash,
         contentLength: args.contentLength ?? undefined,
       },
       create: {
         fileKind: args.descriptor.fileKind,
         year: args.descriptor.year,
         url: args.descriptor.url,
-        lastStatusCode: args.statusCode ?? undefined,
+        lastStatusCode: args.statusCode,
         lastCheckedAt: now,
         lastChangedAt: args.markChanged ? now : null,
         lastError: args.error,
         etag: args.etag ?? undefined,
         lastModified: args.lastModified ?? undefined,
-        contentHash: args.contentHash ?? undefined,
+        contentHash: args.contentHash,
         contentLength: args.contentLength ?? undefined,
       },
     });
@@ -903,116 +941,147 @@ export class WaterQualityService {
     let inserted = 0;
     const affectedPlaceIds = new Set<string>();
 
-    for (const row of rows) {
-      const place = await this.upsertPlace({
-        type: row.placeType,
-        externalId: row.placeExternalId,
-        nameEt: row.placeName,
+    if (!rows.length) return { processed: 0, inserted, affectedPlaceIds };
+
+    // Annual feeds usually change by only a few samples. Resolve known places and
+    // sampling points in bulk and compare persisted measurements before writing.
+    const keys = [
+      ...new Set(rows.map((row) => this.externalKey(row.placeType, row.placeExternalId))),
+    ];
+    const places = await this.prisma.place.findMany({
+      where: { externalKey: { in: keys } },
+      include: { samplingPoints: { select: { id: true, externalId: true } } },
+    });
+    const pointIds = new Map<string, string>();
+    for (const place of places) {
+      this.placeCache.set(place.externalKey, place);
+      for (const point of place.samplingPoints)
+        pointIds.set(place.id + ':' + point.externalId, point.id);
+    }
+
+    for (let start = 0; start < rows.length; start += 250) {
+      const batch = rows.slice(start, start + 250);
+      const existing = await this.prisma.waterQualitySample.findMany({
+        where: {
+          externalId: { in: batch.map((row) => row.externalId) },
+          placeId: { in: places.map((place) => place.id) },
+        },
+        include: {
+          protocols: {
+            orderBy: { protocolOrder: 'asc' },
+            include: { indicators: { orderBy: { indicatorOrder: 'asc' } } },
+          },
+        },
       });
-      affectedPlaceIds.add(place.id);
+      const byKey = new Map(
+        existing.map((sample) => [sample.placeId + ':' + sample.externalId, sample]),
+      );
+      const samples: Prisma.WaterQualitySampleCreateManyInput[] = [];
+      const updates: Prisma.PrismaPromise<unknown>[] = [];
+      const protocols: Prisma.WaterQualityProtocolCreateManyInput[] = [];
+      const indicators: Prisma.WaterQualityIndicatorCreateManyInput[] = [];
+      const replaced: string[] = [];
 
-      let samplingPointId: string | undefined;
-      const samplingPointExternalId =
-        row.samplingPointExternalId ?? this.fallbackSamplingPointExternalId(row.samplingPointName);
-
-      if (samplingPointExternalId && row.samplingPointName) {
-        const point = await this.upsertSamplingPoint(place.id, {
-          externalId: samplingPointExternalId,
-          name: row.samplingPointName,
+      for (const row of batch) {
+        const place = await this.upsertPlace({
+          type: row.placeType,
+          externalId: row.placeExternalId,
+          nameEt: row.placeName,
         });
-        samplingPointId = point.id;
-      }
+        affectedPlaceIds.add(place.id);
+        const pointId =
+          row.samplingPointExternalId ??
+          this.fallbackSamplingPointExternalId(row.samplingPointName);
+        let samplingPointId: string | null = null;
+        if (pointId && row.samplingPointName) {
+          const key = place.id + ':' + pointId;
+          samplingPointId =
+            pointIds.get(key) ??
+            (
+              await this.upsertSamplingPoint(place.id, {
+                externalId: pointId,
+                name: row.samplingPointName,
+              })
+            ).id;
+          pointIds.set(key, samplingPointId);
+        }
 
-      const existing = await this.prisma.waterQualitySample.findUnique({
-        where: {
-          placeId_externalId: {
-            placeId: place.id,
-            externalId: row.externalId,
-          },
-        },
-        select: { id: true },
-      });
-
-      const sample = await this.prisma.waterQualitySample.upsert({
-        where: {
-          placeId_externalId: {
-            placeId: place.id,
-            externalId: row.externalId,
-          },
-        },
-        update: {
-          sourceYear: row.sourceYear,
-          sourceUrl: row.sourceUrl,
-          samplingPointId,
-          sampledAt: row.sampledAt,
-          waterType: row.waterType,
-          sampleType: row.sampleType,
-          samplerName: row.samplerName,
-          samplerRole: row.samplerRole,
-          samplerCertificateNumber: row.samplerCertificateNumber,
-          samplingPurpose: row.samplingPurpose,
-          samplingMethod: row.samplingMethod,
-          samplingProtocolNumber: row.samplingProtocolNumber,
-          overallAssessmentRaw: row.overallAssessmentRaw,
-          overallStatus: row.overallStatus,
-        },
-        create: {
-          source: 'TERVISEAMET_XML',
-          sourceYear: row.sourceYear,
-          sourceUrl: row.sourceUrl,
-          externalId: row.externalId,
+        const previous = byKey.get(place.id + ':' + row.externalId);
+        const data = {
           placeId: place.id,
+          externalId: row.externalId,
           samplingPointId,
+          sourceYear: row.sourceYear,
+          sourceUrl: row.sourceUrl,
           sampledAt: row.sampledAt,
-          waterType: row.waterType,
-          sampleType: row.sampleType,
-          samplerName: row.samplerName,
-          samplerRole: row.samplerRole,
-          samplerCertificateNumber: row.samplerCertificateNumber,
-          samplingPurpose: row.samplingPurpose,
-          samplingMethod: row.samplingMethod,
-          samplingProtocolNumber: row.samplingProtocolNumber,
-          overallAssessmentRaw: row.overallAssessmentRaw,
+          waterType: row.waterType ?? null,
+          sampleType: row.sampleType ?? null,
+          samplerName: row.samplerName ?? null,
+          samplerRole: row.samplerRole ?? null,
+          samplerCertificateNumber: row.samplerCertificateNumber ?? null,
+          samplingPurpose: row.samplingPurpose ?? null,
+          samplingMethod: row.samplingMethod ?? null,
+          samplingProtocolNumber: row.samplingProtocolNumber ?? null,
+          overallAssessmentRaw: row.overallAssessmentRaw ?? null,
           overallStatus: row.overallStatus,
-        },
-      });
+        };
+        const readings = row.protocols.map((protocol) => ({
+          protocolOrder: protocol.order,
+          coverLetterNumber: protocol.coverLetterNumber ?? null,
+          protocolNumber: protocol.protocolNumber ?? null,
+          assessmentRaw: protocol.assessmentRaw ?? null,
+          assessmentStatus: protocol.assessmentStatus,
+          indicators: protocol.indicators.map((indicator) => ({
+            indicatorOrder: indicator.order,
+            indicatorExternalId: indicator.externalId ?? null,
+            name: indicator.name,
+            valueRaw: indicator.valueRaw ?? null,
+            valueNumber: indicator.valueNumber ?? null,
+            unit: indicator.unit ?? null,
+            assessmentRaw: indicator.assessmentRaw ?? null,
+            assessmentStatus: indicator.assessmentStatus,
+          })),
+        }));
+        if (
+          previous &&
+          matchesFields(previous, data) &&
+          previous.protocols.length === readings.length &&
+          readings.every(({ indicators: values, ...fields }, index) => {
+            const old = previous.protocols[index];
+            return (
+              old &&
+              matchesFields(old, fields) &&
+              old.indicators.length === values.length &&
+              values.every((value, i) => matchesFields(old.indicators[i], value))
+            );
+          })
+        )
+          continue;
 
-      if (!existing) {
-        inserted += 1;
-      }
-
-      await this.prisma.waterQualityProtocol.deleteMany({
-        where: { sampleId: sample.id },
-      });
-
-      for (const protocol of row.protocols) {
-        const createdProtocol = await this.prisma.waterQualityProtocol.create({
-          data: {
-            sampleId: sample.id,
-            protocolOrder: protocol.order,
-            coverLetterNumber: protocol.coverLetterNumber,
-            protocolNumber: protocol.protocolNumber,
-            assessmentRaw: protocol.assessmentRaw,
-            assessmentStatus: protocol.assessmentStatus,
-          },
-        });
-
-        if (protocol.indicators.length > 0) {
-          await this.prisma.waterQualityIndicator.createMany({
-            data: protocol.indicators.map((indicator) => ({
-              protocolId: createdProtocol.id,
-              indicatorOrder: indicator.order,
-              indicatorExternalId: indicator.externalId,
-              name: indicator.name,
-              valueRaw: indicator.valueRaw,
-              valueNumber: indicator.valueNumber,
-              unit: indicator.unit,
-              assessmentRaw: indicator.assessmentRaw,
-              assessmentStatus: indicator.assessmentStatus,
-            })),
-          });
+        const id = previous?.id ?? randomUUID();
+        if (previous) {
+          updates.push(this.prisma.waterQualitySample.update({ where: { id }, data }));
+          replaced.push(id);
+        } else {
+          samples.push({ id, ...data });
+        }
+        for (const { indicators: values, ...fields } of readings) {
+          const protocolId = randomUUID();
+          protocols.push({ id: protocolId, sampleId: id, ...fields });
+          for (const value of values) indicators.push({ protocolId, ...value });
         }
       }
+
+      if (!samples.length && !updates.length) continue;
+      // Preserve sample IDs referenced by latest statuses. Replace each batch atomically.
+      await this.prisma.$transaction([
+        ...updates,
+        this.prisma.waterQualitySample.createMany({ data: samples }),
+        this.prisma.waterQualityProtocol.deleteMany({ where: { sampleId: { in: replaced } } }),
+        this.prisma.waterQualityProtocol.createMany({ data: protocols }),
+        this.prisma.waterQualityIndicator.createMany({ data: indicators }),
+      ]);
+      inserted += samples.length;
     }
 
     return {

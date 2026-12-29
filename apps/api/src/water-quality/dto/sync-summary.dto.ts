@@ -4,6 +4,9 @@ export class SyncSummaryDto {
   @ApiProperty({ description: 'Number of feeds checked in this run.', example: 8 })
   feedsChecked!: number;
 
+  @ApiProperty({ description: 'Failed feeds, excluding missing yearly files.', example: 0 })
+  feedsFailed!: number;
+
   @ApiProperty({ description: 'Number of feeds that changed.', example: 3 })
   feedsChanged!: number;
 

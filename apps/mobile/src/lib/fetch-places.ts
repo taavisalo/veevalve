@@ -222,24 +222,11 @@ export const fetchPlacesByIds = async ({
   }
 
   const baseUrl = resolveApiBaseUrl();
-  const responses = await Promise.all(
-    uniqueIds.map(async (id) => {
-      const response = await fetch(
-        `${baseUrl}/places/${encodeURIComponent(id)}?locale=${encodeURIComponent(locale)}`,
-        { signal },
-      );
-
-      if (!response.ok) {
-        return null;
-      }
-
-      const row = (await response.json()) as PlaceApiRow;
-      const mapped = mapPlaceApiRows([row]);
-      return mapped[0] ?? null;
-    }),
-  );
-
-  return responses.filter((place): place is PlaceWithLatestReading => Boolean(place));
+  const params = new URLSearchParams({ locale });
+  for (const id of uniqueIds) params.append('ids', id);
+  const response = await fetch(`${baseUrl}/places/by-ids?${params.toString()}`, { signal });
+  if (!response.ok) throw new Error(`Failed to fetch favorites: ${response.status}`);
+  return mapPlaceApiRows((await response.json()) as PlaceApiRow[]);
 };
 
 export const fetchPlaceMetrics = async ({

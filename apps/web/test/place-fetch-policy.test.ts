@@ -15,11 +15,8 @@ describe('place fetch policy', () => {
     });
   });
 
-  it('keeps favorite place requests in a short-lived cache', () => {
-    expect(getFavoritePlacesFetchPolicy()).toEqual({
-      cacheMode: 'force-cache',
-      revalidateSeconds: 30,
-    });
+  it('bypasses the browser cache for live favorites', () => {
+    expect(getFavoritePlacesFetchPolicy()).toEqual({ cacheMode: 'no-store' });
   });
 
   it('keeps place metrics short-lived in cache', () => {
@@ -32,12 +29,8 @@ describe('place fetch policy', () => {
   it('revalidates an initial place payload after its cache window', () => {
     const referenceTimeMs = new Date('2026-07-15T12:00:00.000Z').getTime();
 
-    expect(
-      shouldRevalidateInitialPlaces('2026-07-15T11:59:31.000Z', referenceTimeMs),
-    ).toBe(false);
-    expect(
-      shouldRevalidateInitialPlaces('2026-07-15T11:59:30.000Z', referenceTimeMs),
-    ).toBe(true);
+    expect(shouldRevalidateInitialPlaces('2026-07-15T11:59:31.000Z', referenceTimeMs)).toBe(false);
+    expect(shouldRevalidateInitialPlaces('2026-07-15T11:59:30.000Z', referenceTimeMs)).toBe(true);
   });
 
   it('revalidates an initial place payload with an invalid generation time', () => {

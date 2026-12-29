@@ -1,4 +1,5 @@
 import {
+  createLiveRefresh,
   fuzzySuggestionThreshold,
   normalizeFuzzyText,
   scoreFuzzyMatch,
@@ -13,6 +14,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Keyboard,
   Linking,
   Pressable,
@@ -100,6 +102,7 @@ const App = () => {
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [places, setPlaces] = useState<PlaceWithLatestReading[]>([]);
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
@@ -170,7 +173,7 @@ const App = () => {
       signal: controller.signal,
     })
       .then((nextPlaces) => {
-        setPlaces(nextPlaces.slice(0, currentResultsLimit));
+        if (!controller.signal.aborted) setPlaces(nextPlaces.slice(0, currentResultsLimit));
       })
       .catch((fetchError: unknown) => {
         if (controller.signal.aborted) {
@@ -193,14 +196,21 @@ const App = () => {
     return () => {
       controller.abort();
     };
-  }, [debouncedSearch, locale, statusFilter, typeFilter]);
+  }, [debouncedSearch, locale, statusFilter, typeFilter, refreshVersion]);
 
   useEffect(() => {
-    const intervalId = setInterval(() => {
+    const refresh = createLiveRefresh(() => setRefreshVersion((version) => version + 1));
+    const tick = () => {
+      if (AppState.currentState !== 'active') return;
       setReferenceTimeIso(new Date().toISOString());
-    }, 60_000);
-
-    return () => clearInterval(intervalId);
+      refresh(true);
+    };
+    const intervalId = setInterval(tick, 60_000);
+    const subscription = AppState.addEventListener('change', tick);
+    return () => {
+      clearInterval(intervalId);
+      subscription.remove();
+    };
   }, []);
 
   useEffect(() => {
@@ -208,7 +218,7 @@ const App = () => {
 
     fetchPlaceMetrics({ signal: controller.signal })
       .then((nextMetrics) => {
-        setMetrics(nextMetrics);
+        if (!controller.signal.aborted && nextMetrics.totalEntries > 0) setMetrics(nextMetrics);
       })
       .catch((fetchError: unknown) => {
         if (controller.signal.aborted) {
@@ -221,7 +231,7 @@ const App = () => {
     return () => {
       controller.abort();
     };
-  }, []);
+  }, [refreshVersion]);
 
   useEffect(() => {
     let mounted = true;
@@ -329,7 +339,7 @@ const App = () => {
     return () => {
       controller.abort();
     };
-  }, [favoriteIds, locale]);
+  }, [favoriteIds, locale, refreshVersion]);
 
   useEffect(() => {
     if (favoriteActionPendingIds.size === 0 || favoritesLoading) {

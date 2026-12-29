@@ -315,7 +315,9 @@ The sync service pulls:
 Change detection:
 - Tries conditional requests with `If-None-Match` and `If-Modified-Since`
 - Falls back to SHA-256 content hash comparison when headers are not useful
-- Stores state in `SourceSyncState`
+- Stores completed hashes in `SourceSyncState` after import and latest-status refresh. The first run replays legacy hashes once to repair interrupted imports.
+- The limit is 32 MiB per XML file. Update any explicit `TERVISEAMET_MAX_FEED_BYTES=10485760` deployment override to `33554432` because full annual pool feeds exceed 10 MiB.
+- Web and mobile refresh results, favorites and metrics every five minutes while active and on return after that interval.
 - Rejects non-HTTPS/non-allowlisted feed URLs (`TERVISEAMET_ALLOWED_HOSTS`, default `vtiav.sm.ee`)
 
 Year handling:
@@ -348,7 +350,9 @@ Recommended setup:
 - Add repository secrets:
   - `SYNC_API_URL` (for example `https://api.example.com/water-quality/sync`)
   - `SYNC_API_TOKEN` (must match API `SYNC_API_TOKEN`)
-- Schedule currently runs every 30 minutes (`17,47 * * * *`) and can also be run manually with `workflow_dispatch`
+- Schedule currently runs every 30 minutes (`21,51 * * * *`) and can also be run manually with `workflow_dispatch`
+
+The job fails on missing credentials, invalid responses or nonzero `feedsFailed`. Missing annual files are counted separately. Use the final HTTPS endpoint URL without redirects. GitHub may disable public repository schedules after 60 days without activity. Check [Sync API Data](https://github.com/taavisalo/veevalve/actions/workflows/api-sync.yml), enable it if disabled, and run it manually after a gap. For unattended operation beyond that limit, use an independent scheduler with the same authenticated POST.
 
 Suggested secure setup flow:
 1. Generate a token: `pnpm --filter @veevalve/api sync:token`

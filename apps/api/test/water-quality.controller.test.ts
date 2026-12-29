@@ -6,6 +6,7 @@ import type { WaterQualityService } from '../src/water-quality/water-quality.ser
 
 const createMockSummary = () => ({
   feedsChecked: 1,
+  feedsFailed: 0,
   feedsChanged: 1,
   feedsUnchanged: 0,
   feedsNotFound: 0,

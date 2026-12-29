@@ -26,10 +26,7 @@ export const getPlacesFetchPolicy = (): PlaceFetchPolicy => {
 };
 
 export const getFavoritePlacesFetchPolicy = (): PlaceFetchPolicy => {
-  return {
-    cacheMode: 'force-cache',
-    revalidateSeconds: LIVE_PLACE_REVALIDATE_SECONDS,
-  };
+  return { cacheMode: 'no-store' };
 };
 
 export const getPlaceMetricsFetchPolicy = (): PlaceFetchPolicy => {

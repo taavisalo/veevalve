@@ -16,16 +16,16 @@
   "dependencies": {
     "@veevalve/core": "workspace:*",
     "@veevalve/ui": "workspace:*",
-    "next": "^16.2.9",
-    "react": "^19.2.7",
-    "react-dom": "^19.2.7"
+    "next": "^16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4.3.1",
-    "@types/node": "^26.0.0",
-    "@types/react": "^19.2.17",
-    "postcss": "^8.5.15",
-    "tailwindcss": "^4.3.1",
-    "vitest": "^4.1.9"
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "postcss": "^8.5.35",
+    "tailwindcss": "^4.3.5",
+    "vitest": "^4.1.12"
   }
 }
