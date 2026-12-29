@@ -8,22 +8,14 @@ import {
 } from '../lib/place-fetch-policy';
 
 describe('place fetch policy', () => {
-  it('keeps place lists in a short-lived cache', () => {
-    expect(getPlacesFetchPolicy()).toEqual({
-      cacheMode: 'force-cache',
-      revalidateSeconds: 30,
-    });
-  });
-
-  it('bypasses the browser cache for live favorites', () => {
-    expect(getFavoritePlacesFetchPolicy()).toEqual({ cacheMode: 'no-store' });
-  });
-
-  it('keeps place metrics short-lived in cache', () => {
-    expect(getPlaceMetricsFetchPolicy()).toEqual({
-      cacheMode: 'force-cache',
-      revalidateSeconds: 60,
-    });
+  it('leaves caching to the API for initial lists, favorites and metrics', () => {
+    for (const policy of [
+      getPlacesFetchPolicy,
+      getFavoritePlacesFetchPolicy,
+      getPlaceMetricsFetchPolicy,
+    ]) {
+      expect(policy()).toEqual({ cacheMode: 'no-store' });
+    }
   });
 
   it('revalidates an initial place payload after its cache window', () => {

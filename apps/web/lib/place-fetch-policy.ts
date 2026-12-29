@@ -4,7 +4,6 @@ interface PlaceFetchPolicy {
 }
 
 export const LIVE_PLACE_REVALIDATE_SECONDS = 30;
-const PLACE_METRICS_REVALIDATE_SECONDS = 60;
 
 export const shouldRevalidateInitialPlaces = (
   generatedAtIso: string,
@@ -18,20 +17,8 @@ export const shouldRevalidateInitialPlaces = (
   return referenceTimeMs - generatedAtMs >= LIVE_PLACE_REVALIDATE_SECONDS * 1_000;
 };
 
-export const getPlacesFetchPolicy = (): PlaceFetchPolicy => {
-  return {
-    cacheMode: 'force-cache',
-    revalidateSeconds: LIVE_PLACE_REVALIDATE_SECONDS,
-  };
-};
-
-export const getFavoritePlacesFetchPolicy = (): PlaceFetchPolicy => {
-  return { cacheMode: 'no-store' };
-};
-
-export const getPlaceMetricsFetchPolicy = (): PlaceFetchPolicy => {
-  return {
-    cacheMode: 'force-cache',
-    revalidateSeconds: PLACE_METRICS_REVALIDATE_SECONDS,
-  };
-};
+// The API already controls shared caching. A second Next.js cache can serve
+// stale results with a fresh page timestamp, suppressing client revalidation.
+export const getPlacesFetchPolicy = (): PlaceFetchPolicy => ({ cacheMode: 'no-store' });
+export const getFavoritePlacesFetchPolicy = getPlacesFetchPolicy;
+export const getPlaceMetricsFetchPolicy = getPlacesFetchPolicy;
