@@ -32,6 +32,17 @@ interface FeedDescriptor {
   fileKind: SourceFileKind;
   url: string;
 }
+// Vercel’s standalone TypeScript build can expose an empty global Response interface.
+interface FetchLikeResponse {
+  status: number;
+  ok: boolean;
+  headers: {
+    get(name: string): string | null;
+  };
+  body: ReadableStream<Uint8Array> | null;
+  text(): Promise<string>;
+}
+
 export interface SyncSummary {
   feedsChecked: number;
   feedsFailed: number;
@@ -239,10 +250,11 @@ export class WaterQualityService {
     try {
       const validation = this.validateFeedUrl(descriptor.url);
       if (validation) throw new Error(validation);
-      const response = await fetch(descriptor.url, {
+      const fetched: unknown = await fetch(descriptor.url, {
         redirect: 'error',
         signal: AbortSignal.timeout(this.feedFetchTimeoutMs),
       });
+      const response = this.assertFetchLikeResponse(fetched);
       statusCode = response.status;
       if (statusCode !== 200) throw new Error(`Unexpected HTTP status ${statusCode}`);
       const length = Number(response.headers.get('content-length'));
@@ -337,7 +349,10 @@ export class WaterQualityService {
     return fallback;
   }
 
-  private async readResponseTextWithLimit(response: Response, maxBytes: number): Promise<string> {
+  private async readResponseTextWithLimit(
+    response: FetchLikeResponse,
+    maxBytes: number,
+  ): Promise<string> {
     const reader = response.body?.getReader();
     if (!reader) {
       const text = await response.text();
@@ -378,6 +393,28 @@ export class WaterQualityService {
     }
 
     return new TextDecoder('utf-8').decode(merged);
+  }
+
+  private assertFetchLikeResponse(response: unknown): FetchLikeResponse {
+    if (!response || typeof response !== 'object') {
+      throw new Error('Feed response is not an object.');
+    }
+
+    const candidate = response as Partial<FetchLikeResponse>;
+    const hasStatus = typeof candidate.status === 'number';
+    const hasOk = typeof candidate.ok === 'boolean';
+    const hasText = typeof candidate.text === 'function';
+    const hasHeadersObject = !!candidate.headers && typeof candidate.headers === 'object';
+    const hasHeadersGetter =
+      hasHeadersObject && typeof (candidate.headers as { get?: unknown }).get === 'function';
+    const body = candidate.body as { getReader?: unknown } | null | undefined;
+    const hasValidBody = body == null || typeof body.getReader === 'function';
+
+    if (hasStatus && hasOk && hasText && hasHeadersGetter && hasValidBody) {
+      return candidate as FetchLikeResponse;
+    }
+
+    throw new Error('Feed response is missing required fetch fields.');
   }
 
   private async recordFeedState(args: {
