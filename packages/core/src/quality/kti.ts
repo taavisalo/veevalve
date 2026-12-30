@@ -1,13 +1,7 @@
 import { XMLParser } from 'fast-xml-parser';
 import type { PlaceType, QualityStatus } from '../types';
 import type { Lest97Coordinate } from '../geo/lest97';
-
-const poolDisplayNames = new Map([
-  ['45915597-6567-49e3-9373-25d14964d58a', 'MyFitness Ülemiste City massaažibassein'],
-  ['3ddd117a-8745-48a5-892c-ee51f2d3fa01', 'MyFitness Ülemiste City lastebassein'],
-  ['69093130-9ef9-4346-930c-2ed2a3e504f2', 'MyFitness Ülemiste City suur bassein'],
-  ['34041279-fcc4-4c8e-9b2d-0b60c8789519', 'Kose Spordimaja massaažibassein'],
-]);
+import { ktiDisplayNames } from './kti-display-names';
 
 export interface KtiLocation {
   samplingPoints?: string[];
@@ -123,7 +117,7 @@ export function parseKtiPage(json: string, type: PlaceType, page: number) {
     const place: KtiPlace = {
       id,
       name,
-      displayName: pools ? poolDisplayNames.get(id) : undefined,
+      displayName: ktiDisplayNames[type].get(id),
       facilityId: pools ? reportId : undefined,
       facilityName: pools ? text(object(row.relatedSwimmingPool).name) : undefined,
       address: text(row.address),

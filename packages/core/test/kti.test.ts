@@ -109,6 +109,43 @@ describe('KTI display names and aliases', () => {
     }
   });
 
+  it.each([
+    ['POOL', 'c54186d2-cd59-4c2f-a8e5-7a90a25b79c6', 'Hedon Spa massaažibassein'],
+    ['POOL', '685201ce-3a29-4df5-85a1-6e808d8dc903', 'Mövenpick Hotel Tallinn Jaapani vann'],
+    ['BEACH', '6c3abcdf-03da-4c5d-baf5-32a595e2b386', 'Saadjärve Kukulinna supluskoht'],
+  ] as const)(
+    'applies the reviewed %s name only to the matching record and register',
+    (type, key, expected) => {
+      for (const register of ['POOL', 'BEACH'] as const) {
+        const row = {
+          ...pool,
+          id: key,
+          name: 'Original',
+          facilityType: register === 'POOL' ? 'POOL' : 'SWIMMING_PLACE',
+        };
+        const [place] = parseKtiPage(page(row), register, 1).places;
+        expect(place?.name).toBe('Original');
+        expect(place?.displayName).toBe(register === type ? expected : undefined);
+      }
+    },
+  );
+
+  it('leaves the ambiguous Meriton whirlpool and Holstre lake unchanged', () => {
+    const whirlpool = {
+      ...pool,
+      id: '4095f6ba-7920-4d30-ab4a-1df0a948fce9',
+      name: 'väike mullivann',
+    };
+    const lake = {
+      ...pool,
+      facilityType: 'SWIMMING_PLACE',
+      id: '7ab5f842-5c36-48d9-9d5a-e7fa93dc8d09',
+      name: 'Holstre järv',
+    };
+    expect(parseKtiPage(page(whirlpool), 'POOL', 1).places[0]?.displayName).toBeUndefined();
+    expect(parseKtiPage(page(lake), 'BEACH', 1).places[0]?.displayName).toBeUndefined();
+  });
+
   it('only indexes distinct pool-specific labels from complete reports', () => {
     const report = (poolId: string, ...samplingPointNames: string[]) => ({
       swimmingPool: { id: parent, poolSystem: { pool: { id: poolId } } },
