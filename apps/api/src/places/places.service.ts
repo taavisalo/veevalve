@@ -23,6 +23,7 @@ export interface PlaceListResponse {
   latestReading?: {
     sampledAt: string;
     status: QualityStatus;
+    sourceUrl?: string;
     statusReason: string;
     badDetails?: string[];
   };
@@ -76,6 +77,7 @@ interface SourceUpdateAggregateRow {
 
 interface LatestStatusRow {
   sampleId: string;
+  sourceUrl: string;
   sampledAt: Date;
   status: QualityStatus;
   statusReasonEt: string | null;
@@ -116,6 +118,7 @@ interface DistanceRankedPlaceRow {
   latitude: number;
   longitude: number;
   sampleId: string;
+  sourceUrl: string;
   sampledAt: Date;
   status: QualityStatus;
   statusReasonEt: string | null;
@@ -132,6 +135,7 @@ const RELAXED_COMPACT_QUERY_MAX_LENGTH = 8;
 
 const PLACE_LATEST_STATUS_SELECT = {
   sampleId: true,
+  sourceUrl: true,
   sampledAt: true,
   status: true,
   statusReasonEt: true,
@@ -180,7 +184,7 @@ export class PlacesService {
     const oneDayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
     const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
 
-    const [metricsRows, sourceRows] = await this.prisma.$transaction([
+    const [metricsRows, sourceRows] = await Promise.all([
       this.prisma.$queryRaw<MetricsAggregateRow[]>(Prisma.sql`
         SELECT
           COUNT(*)::int AS "totalEntries",
@@ -458,6 +462,7 @@ export class PlacesService {
         p.latitude,
         p.longitude,
         ls."sampleId",
+        ls."sourceUrl",
         ls."sampledAt",
         ls.status,
         ls."statusReasonEt",
@@ -489,6 +494,7 @@ export class PlacesService {
       longitude: row.longitude,
       latestStatus: {
         sampleId: row.sampleId,
+        sourceUrl: row.sourceUrl,
         sampledAt: row.sampledAt,
         status: row.status,
         statusReasonEt: row.statusReasonEt,
@@ -1112,6 +1118,7 @@ export class PlacesService {
       latestReading: latest
         ? {
             sampledAt: latest.sampledAt.toISOString(),
+            sourceUrl: latest.sourceUrl,
             status: latest.status,
             statusReason:
               locale === 'en'

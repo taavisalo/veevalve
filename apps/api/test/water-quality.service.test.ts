@@ -1,131 +1,123 @@
-import { SourceFileKind } from '@prisma/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-
 import type { NotificationsService } from '../src/notifications/notifications.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { WaterQualityService } from '../src/water-quality/water-quality.service';
 import type { WebPushService } from '../src/web-push/web-push.service';
+import { matchKtiPlaces } from '../src/water-quality/kti-identities';
+import { importKtiRegister } from '../src/water-quality/kti-import';
 
-const createService = () =>
-  new WaterQualityService(
-    {} as PrismaService,
+vi.mock('../src/water-quality/kti-import', () => ({ importKtiRegister: vi.fn() }));
+
+const id = '11111111-1111-1111-1111-111111111111';
+const testProtocol = { lastSamplingTime: '2026-11-01T10:00:00+02:00', lastAssessment: 'COMPLIES' };
+const fixtures = (url: string) => {
+  const pools = url.includes('pools/');
+  if (url.endsWith('/xml'))
+    return new Response(
+      pools
+        ? `<SwimmingPools><SwimmingPool><PoolSystems><PoolSystem><Pools><Pool><Id>${id}</Id></Pool></Pools></PoolSystem></PoolSystems></SwimmingPool></SwimmingPools>`
+        : `<SwimmingPlaces><SwimmingPlace><Id>${id}</Id></SwimmingPlace></SwimmingPlaces>`,
+    );
+  return Response.json({
+    page: 1,
+    totalElements: 1,
+    totalPages: 1,
+    facilities: [
+      {
+        id,
+        name: 'Example',
+        facilityType: pools ? 'POOL' : 'SWIMMING_PLACE',
+        relatedSwimmingPool: { id },
+        testProtocol,
+      },
+    ],
+  });
+};
+
+function setup() {
+  const states = new Map<string, Record<string, unknown>>();
+  const sourceSyncState = {
+    findMany: async ({ where }: { where: { fileKind: { in: string[] } } }) =>
+      where.fileKind.in.map((k) => states.get(k)).filter(Boolean),
+    upsert: async ({
+      create,
+      update,
+    }: {
+      create: { fileKind: string };
+      update: Record<string, unknown>;
+    }) => {
+      states.set(create.fileKind, { ...(states.get(create.fileKind) ?? create), ...update });
+    },
+  };
+  const service = new WaterQualityService(
+    { sourceSyncState } as unknown as PrismaService,
     {} as NotificationsService,
     {} as WebPushService,
-  ) as unknown as {
-    feedIntervalMs(fileKind: SourceFileKind): number;
-  };
+  );
+  vi.mocked(importKtiRegister).mockResolvedValue({ inserted: 1, processed: 1, transitions: [] });
+  const fetch = vi.fn(fixtures);
+  vi.stubGlobal('fetch', fetch);
+  return { service, states, fetch };
+}
 
-describe('WaterQualityService sync intervals', () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it('checks sample feeds every 30 minutes during active polling windows', () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-07-01T00:00:00.000Z'));
-
-    const service = createService();
-
-    expect(service.feedIntervalMs(SourceFileKind.POOL_SAMPLES)).toBe(30 * 60 * 1000);
-    expect(service.feedIntervalMs(SourceFileKind.BEACH_SAMPLES)).toBe(30 * 60 * 1000);
-  });
-
-  it('keeps metadata and off-season beach sample feeds on a daily interval', () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
-
-    const service = createService();
-    const dayMs = 24 * 60 * 60 * 1000;
-
-    expect(service.feedIntervalMs(SourceFileKind.POOL_FACILITIES)).toBe(dayMs);
-    expect(service.feedIntervalMs(SourceFileKind.POOL_LOCATIONS)).toBe(dayMs);
-    expect(service.feedIntervalMs(SourceFileKind.BEACH_LOCATIONS)).toBe(dayMs);
-    expect(service.feedIntervalMs(SourceFileKind.BEACH_SAMPLES)).toBe(dayMs);
-  });
-});
-
-describe('feed completion and recovery', () => {
+describe('KTI sync', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
-    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    vi.resetAllMocks();
   });
-
-  const setup = () => {
-    let state: Record<string, unknown> = { contentHash: 'legacy', etag: 'old' };
-    const sourceSyncState = {
-      findUnique: async () => state,
-      upsert: async ({ update }: { update: Record<string, unknown> }) => {
-        state = { ...state, ...update };
-      },
-    };
-    const service = new WaterQualityService(
-      { sourceSyncState } as unknown as PrismaService,
-      {} as NotificationsService,
-      {} as WebPushService,
-    );
-    const url = 'https://vtiav.sm.ee/test.xml';
-    const feed = { fileKind: SourceFileKind.POOL_SAMPLES, year: 2026, url };
-    const internals = service as unknown as {
-      buildFeedDescriptors(): (typeof feed)[];
-      refreshLatestStatuses(ids: Set<string>): Promise<number>;
-    };
-    vi.spyOn(internals, 'buildFeedDescriptors').mockReturnValue([feed]);
-    return { service, internals, feed, state: () => state };
-  };
-
-  it('replays interrupted imports before accepting validators or skipping by interval', async () => {
-    const { service, internals, state } = setup();
-    const fetch = vi.fn(
-      async () =>
-        new Response('<basseini_veeproovid/>', {
-          headers: { 'content-type': 'application/xml', etag: 'new' },
-        }),
-    );
-    vi.stubGlobal('fetch', fetch);
-    vi.spyOn(internals, 'refreshLatestStatuses').mockRejectedValueOnce(new Error('interrupted'));
-    await expect(service.syncFromTerviseamet()).rejects.toThrow('interrupted');
-    expect(state()).toMatchObject({
-      contentHash: null,
-      etag: null,
-      lastError: 'Import incomplete',
-    });
-    await expect(service.syncFromTerviseamet({ force: false })).resolves.toMatchObject({
-      feedsChanged: 1,
-      feedsFailed: 0,
-    });
-    expect(fetch).toHaveBeenNthCalledWith(
-      2,
-      expect.any(String),
-      expect.objectContaining({ headers: {} }),
-    );
-    expect(state()).toMatchObject({
-      contentHash: expect.stringMatching(/^v2:/),
-      etag: 'new',
-      lastError: null,
-    });
-    await expect(service.syncFromTerviseamet()).resolves.toMatchObject({ feedsUnchanged: 1 });
-    expect(fetch).toHaveBeenLastCalledWith(
-      expect.any(String),
-      expect.objectContaining({ headers: { 'If-None-Match': 'new' } }),
+  it('links unique names once and prioritizes immutable IDs over later renames', () => {
+    const existing = { id: 'old', externalId: '1', ktiId: null, nameEt: 'Üks' };
+    expect(matchKtiPlaces([existing], [{ id, name: 'üks' }]).get(id)).toEqual(existing);
+    expect(
+      matchKtiPlaces(
+        [existing],
+        [
+          { id, name: 'Üks' },
+          { id: 'other', name: 'Üks' },
+        ],
+      ).size,
+    ).toBe(0);
+    expect(matchKtiPlaces([{ ...existing, ktiId: id }], [{ id, name: 'New' }]).get(id)?.id).toBe(
+      'old',
     );
   });
-
-  it('reports failed downloads separately from absent annual files', async () => {
-    const { service } = setup();
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValueOnce(new Response(null, { status: 503 }))
-        .mockResolvedValueOnce(new Response(null, { status: 404 })),
-    );
-    await expect(service.syncFromTerviseamet()).resolves.toMatchObject({
-      feedsFailed: 1,
-      feedsNotFound: 0,
+  it('only publishes complete pairs, skips unchanged snapshots and retries interrupted writes', async () => {
+    const { service, states, fetch } = setup();
+    vi.mocked(importKtiRegister).mockRejectedValueOnce(new Error('interrupted'));
+    expect(await service.syncFromTerviseamet()).toMatchObject({ feedsFailed: 2, feedsChanged: 2 });
+    expect(states.get('POOL_SAMPLES')?.lastError).toBeTruthy();
+    expect(await service.syncFromTerviseamet({ force: false })).toMatchObject({
+      feedsChanged: 2,
+      feedsSkippedByInterval: 2,
     });
-    await expect(service.syncFromTerviseamet()).resolves.toMatchObject({
+    expect(await service.syncFromTerviseamet()).toMatchObject({
+      feedsUnchanged: 4,
       feedsFailed: 0,
-      feedsNotFound: 1,
+      sampleRowsInserted: 0,
     });
+    expect(fetch).toHaveBeenCalledTimes(10);
+    expect(importKtiRegister).toHaveBeenCalledTimes(3);
+  });
+  it('keeps the previous snapshot on a failed or missing feed and still imports the other register', async () => {
+    const { service, fetch, states } = setup();
+    fetch.mockImplementationOnce(() => new Response(null, { status: 404 }));
+    expect(await service.syncFromTerviseamet()).toMatchObject({
+      feedsFailed: 2,
+      sampleRowsInserted: 1,
+    });
+    expect(states.get('POOL_LOCATIONS')?.lastStatusCode).toBe(404);
+    expect(importKtiRegister).toHaveBeenCalledTimes(1);
+  });
+  it('enforces the host allowlist and response size limit', async () => {
+    vi.stubEnv('TERVISEAMET_ALLOWED_HOSTS', 'example.org');
+    const blocked = setup();
+    expect((await blocked.service.syncFromTerviseamet()).feedsFailed).toBe(4);
+    expect(blocked.fetch).not.toHaveBeenCalled();
+    vi.stubEnv('TERVISEAMET_ALLOWED_HOSTS', 'kti.tehik.ee');
+    vi.stubEnv('TERVISEAMET_MAX_FEED_BYTES', '10');
+    const small = setup();
+    expect((await small.service.syncFromTerviseamet()).feedsFailed).toBe(4);
+    expect(importKtiRegister).not.toHaveBeenCalled();
   });
 });

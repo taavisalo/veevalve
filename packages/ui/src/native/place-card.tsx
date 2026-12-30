@@ -1,4 +1,5 @@
 import {
+  isKtiReportUrl,
   isWaterQualityReadingStale,
   t,
   type AppLocale,
@@ -38,7 +39,7 @@ const buildTerviseametReportUrl = (externalId: string, placeType: PlaceType): st
   `${TERVISEAMET_REPORT_BASE_URL}?id=${encodeURIComponent(externalId)}&active_tab_id=${toTerviseametTabId(placeType)}`;
 
 const isSafeTerviseametReportUrl = (url: string): boolean =>
-  url.startsWith(`${TERVISEAMET_REPORT_BASE_URL}?`);
+  isKtiReportUrl(url) || url.startsWith(`${TERVISEAMET_REPORT_BASE_URL}?`);
 
 const formatSampledAtRelative = (
   sampledAtIso: string,
@@ -264,8 +265,9 @@ export const NativePlaceCard = ({
         ? 'Peida raport'
         : 'Näita raportit';
   const reportExternalId = place.externalId.trim();
-  const fullReportUrl =
-    reportExternalId.length > 0
+  const fullReportUrl = isKtiReportUrl(place.latestReading?.sourceUrl)
+    ? place.latestReading.sourceUrl
+    : reportExternalId.length > 0
       ? buildTerviseametReportUrl(reportExternalId, place.type)
       : undefined;
   const statusPanelTitle = locale === 'en' ? 'Water quality' : 'Vee kvaliteet';

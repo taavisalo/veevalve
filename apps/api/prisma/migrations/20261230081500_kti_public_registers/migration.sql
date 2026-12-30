@@ -1,0 +1,3 @@
+ALTER TYPE "WaterSource" ADD VALUE 'TERVISEAMET_KTI';
+ALTER TABLE "Place" ADD COLUMN "ktiId" TEXT;
+CREATE UNIQUE INDEX "Place_ktiId_key" ON "Place"("ktiId");

@@ -1,4 +1,5 @@
 import {
+  isKtiReportUrl,
   isWaterQualityReadingStale,
   t,
   type AppLocale,
@@ -251,8 +252,9 @@ export const PlaceCard = ({
     : undefined;
   const mapsAddressUrl = mapsSearchQuery ? buildGoogleMapsSearchUrl(mapsSearchQuery) : undefined;
   const reportExternalId = place.externalId.trim();
-  const fullReportUrl =
-    reportExternalId.length > 0
+  const fullReportUrl = isKtiReportUrl(place.latestReading?.sourceUrl)
+    ? place.latestReading.sourceUrl
+    : reportExternalId.length > 0
       ? buildTerviseametReportUrl(reportExternalId, place.type)
       : undefined;
   const openAddressLabel =

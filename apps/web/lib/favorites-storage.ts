@@ -102,7 +102,7 @@ const normalizeCachedFavoritePlace = (value: unknown): PlaceWithLatestReading | 
         status,
         statusReasonEt,
         statusReasonEn,
-        source: 'TERVISEAMET_XML',
+        source: reading.source === 'TERVISEAMET_KTI' ? 'TERVISEAMET_KTI' : 'TERVISEAMET_XML',
         sourceUrl,
         badDetailsEt: normalizeStringArray(reading.badDetailsEt),
         badDetailsEn: normalizeStringArray(reading.badDetailsEn),

@@ -4,7 +4,7 @@ export type QualityStatus = 'GOOD' | 'BAD' | 'UNKNOWN';
 
 export type AppLocale = 'et' | 'en';
 
-export type WaterSource = 'TERVISEAMET_XML';
+export type WaterSource = 'TERVISEAMET_XML' | 'TERVISEAMET_KTI';
 
 export interface Place {
   id: string;

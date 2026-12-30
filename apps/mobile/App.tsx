@@ -42,7 +42,7 @@ const SEARCH_RESULTS_LIMIT = 20;
 const SUGGESTION_LIMIT = 8;
 const SEARCH_DEBOUNCE_MS = 180;
 const FAVORITE_ACTION_MIN_PENDING_MS = 300;
-const TERVISEAMET_DATA_URL = 'https://vtiav.sm.ee/index.php/?active_tab_id=A';
+const TERVISEAMET_DATA_URL = 'https://kti.tehik.ee/valdkonnad/keskkonnatervis';
 
 const getResultsLimit = (search?: string): number =>
   search?.trim() ? SEARCH_RESULTS_LIMIT : LATEST_RESULTS_LIMIT;
@@ -700,8 +700,8 @@ const App = () => {
                 </Text>
                 <Text style={styles.aboutText}>
                   {locale === 'et'
-                    ? 'VeeValve kasutab Terviseameti avalikke XML-andmeid. Kuvatakse viimased teadaolevad tulemused.'
-                    : 'VeeValve uses public XML feeds by the Estonian Health Board. The app shows the latest known sample status.'}
+                    ? 'VeeValve kasutab Terviseameti keskkonnatervise infosüsteemi (KTI) avalikke andmeid. Kuvatakse viimased teadaolevad tulemused.'
+                    : 'VeeValve uses public data from the Estonian Health Board’s KTI register. The app shows the latest known sample status.'}
                 </Text>
                 <Pressable
                   onPress={openAboutSourceLink}
@@ -714,21 +714,8 @@ const App = () => {
                 {locale === 'et' ? (
                   <>
                     <Text style={styles.aboutListItem}>
-                      • Ujulate allikad: ujulad.xml, basseinid.xml, basseini_veeproovid_{'{year}'}
-                      .xml
-                    </Text>
-                    <Text style={styles.aboutListItem}>
-                      • Supluskohtade allikad: supluskohad.xml, supluskoha_veeproovid_{'{year}'}.xml
-                    </Text>
-                    <Text style={styles.aboutListItem}>
-                      • Automaatne sünkroon käivitub iga tunni 15. minutil.
-                    </Text>
-                    <Text style={styles.aboutListItem}>
-                      • Muutuseid kontrollitakse ETag/Last-Modified päiste ja sisuräsi abil.
-                    </Text>
-                    <Text style={styles.aboutListItem}>
-                      • Asukohafaile kontrollitakse umbes kord ööpäevas; proovifaile sagedamini
-                      (basseinid ~2 h, rannad hooajal ~2 h, väljaspool hooaega ~24 h).
+                      Kuvatud kuupäev näitab proovi võtmise aega. Andmete uuendamine on ajastatud
+                      iga 30 minuti järel.
                     </Text>
                     <Text style={styles.aboutTitleSecondary}>Mida tähendavad staatused?</Text>
                     <Text style={styles.aboutListItem}>• Hea: viimane proov vastab nõuetele.</Text>
@@ -762,20 +749,7 @@ const App = () => {
                 ) : (
                   <>
                     <Text style={styles.aboutListItem}>
-                      • Pool sources: ujulad.xml, basseinid.xml, basseini_veeproovid_{'{year}'}.xml
-                    </Text>
-                    <Text style={styles.aboutListItem}>
-                      • Beach sources: supluskohad.xml, supluskoha_veeproovid_{'{year}'}.xml
-                    </Text>
-                    <Text style={styles.aboutListItem}>
-                      • Automatic sync runs every hour at minute 15.
-                    </Text>
-                    <Text style={styles.aboutListItem}>
-                      • Changes are detected via ETag/Last-Modified headers and content hash checks.
-                    </Text>
-                    <Text style={styles.aboutListItem}>
-                      • Location feeds are checked about once per day; sample feeds more often
-                      (pools ~2h, beaches in season ~2h, off-season ~24h).
+                      Dates show when samples were taken. Updates are scheduled every 30 minutes.
                     </Text>
                     <Text style={styles.aboutTitleSecondary}>What do statuses mean?</Text>
                     <Text style={styles.aboutListItem}>

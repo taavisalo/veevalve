@@ -1,16 +1,16 @@
 import { ApiProperty } from '@nestjs/swagger';
 
 export class SyncSummaryDto {
-  @ApiProperty({ description: 'Number of feeds checked in this run.', example: 8 })
+  @ApiProperty({ description: 'Number of feeds checked in this run.', example: 4 })
   feedsChecked!: number;
 
-  @ApiProperty({ description: 'Failed feeds, excluding missing yearly files.', example: 0 })
+  @ApiProperty({ description: 'Feeds in failed KTI register pairs.', example: 0 })
   feedsFailed!: number;
 
   @ApiProperty({ description: 'Number of feeds that changed.', example: 3 })
   feedsChanged!: number;
 
-  @ApiProperty({ description: 'Number of feeds unchanged (304).', example: 4 })
+  @ApiProperty({ description: 'Number of feeds unchanged by content hash.', example: 4 })
   feedsUnchanged!: number;
 
   @ApiProperty({ description: 'Number of feeds not found (404).', example: 1 })

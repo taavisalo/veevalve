@@ -8,6 +8,9 @@ export class PlaceLatestReadingResponseDto {
   })
   sampledAt!: string;
 
+  @ApiPropertyOptional({description:'Public source report for this assessment.'})
+  sourceUrl?: string;
+
   @ApiProperty({
     enum: ['GOOD', 'BAD', 'UNKNOWN'],
     description: 'Normalized quality status.',

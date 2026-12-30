@@ -18,6 +18,7 @@ enum QualityStatus {
 }
 
 enum WaterSource {
+  TERVISEAMET_KTI
   TERVISEAMET_XML
 }
 
@@ -65,6 +66,7 @@ model Place {
   id             String                   @id @default(cuid())
   externalId     String
   externalKey    String                   @unique
+  ktiId          String?                  @unique
   nameEt         String
   nameEn         String
   type           PlaceType

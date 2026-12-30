@@ -18,11 +18,18 @@ export interface PlaceApiRow {
     sampledAt: string;
     status: QualityStatus;
     statusReason: string;
+    sourceUrl?: string;
     badDetails?: string[];
   };
 }
 
 const DEFAULT_SOURCE_URL = 'https://vtiav.sm.ee/index.php/?active_tab_id=A';
+
+export const isKtiReportUrl = (value: string | undefined): value is `https://kti.tehik.ee/${string}` =>
+  typeof value === 'string' &&
+  /^https:\/\/kti\.tehik\.ee\/valdkonnad\/keskkonnatervis\/(?:basseinivesi|suplusvesi)\/[a-f0-9-]{36}$/i.test(
+    value,
+  );
 
 const toLatestReading = (
   placeId: string,
@@ -47,8 +54,8 @@ const toLatestReading = (
     statusReasonEn: row.statusReason,
     badDetailsEt: badDetails.length > 0 ? badDetails : undefined,
     badDetailsEn: badDetails.length > 0 ? [...badDetails] : undefined,
-    source: 'TERVISEAMET_XML',
-    sourceUrl: DEFAULT_SOURCE_URL,
+    source: isKtiReportUrl(row.sourceUrl) ? 'TERVISEAMET_KTI' : 'TERVISEAMET_XML',
+    sourceUrl: isKtiReportUrl(row.sourceUrl) ? row.sourceUrl : DEFAULT_SOURCE_URL,
   };
 };
 

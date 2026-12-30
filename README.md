@@ -13,7 +13,7 @@ Primary language is Estonian (`et`) with English (`en`) support.
 
 ## What the App Does
 
-- Ingests public water quality data from Terviseamet XML source
+- Ingests public water quality data from Terviseamet’s KTI registers
 - Shows up-to-date status for beaches and pools
 - Defaults to 10 latest places; search shows up to 20 results
 - Provides predictive search suggestions with fuzzy matching
@@ -25,7 +25,7 @@ Primary language is Estonian (`et`) with English (`en`) support.
 - Supports browser push notifications for favorites (works even when the web page is closed)
 
 Data source:
-- [Terviseamet VTIAV](https://vtiav.sm.ee/index.php/?active_tab_id=A)
+- [Terviseamet KTI](https://kti.tehik.ee/valdkonnad/keskkonnatervis)
 
 ## Tech Stack
 
@@ -305,40 +305,19 @@ Indexing highlights:
 
 ## Sync Strategy
 
-The sync service pulls:
-- `ujulad.xml` (pool facilities)
-- `basseinid.xml` (pool locations + sampling points)
-- `supluskohad.xml` (beach locations + sampling points)
-- `basseini_veeproovid_{year}.xml` (pool samples)
-- `supluskoha_veeproovid_{year}.xml` (beach samples)
+KTI replaced VTI in September 2026. Set `TERVISEAMET_ALLOWED_HOSTS=kti.tehik.ee` and run `pnpm --filter @veevalve/api prisma:migrate:deploy` before starting the updated API. The old yearly XML templates are no longer used.
 
-Change detection:
-- Tries conditional requests with `If-None-Match` and `If-Modified-Since`
-- Falls back to SHA-256 content hash comparison when headers are not useful
-- Stores completed hashes in `SourceSyncState` after import and latest-status refresh. The first run replays legacy hashes once to repair interrupted imports.
-- The limit is 32 MiB per XML file. Update any explicit `TERVISEAMET_MAX_FEED_BYTES=10485760` deployment override to `33554432` because full annual pool feeds exceed 10 MiB.
-- Web and mobile refresh results, favorites and metrics every five minutes while active and on return after that interval.
-- Rejects non-HTTPS/non-allowlisted feed URLs (`TERVISEAMET_ALLOWED_HOSTS`, default `vtiav.sm.ee`)
+The sync pairs each open-data XML export with the paginated JSON register used by the public portal. All paths below are relative to `https://kti.tehik.ee/gateway/api-public/facilities/`.
 
-Year handling:
-- Automatically checks current year and previous year feeds (`TERVISEAMET_SAMPLE_YEARS_BACK`, default `1`)
-- Handles missing yearly files (`404`) without breaking the whole sync
+| Register | Location XML | Latest assessments |
+| --- | --- | --- |
+| [Pools](https://kti.tehik.ee/valdkonnad/keskkonnatervis/basseinivesi) | `swimming-pools/xml` | `pools/water-quality/search?page=1&size=1000` |
+| [Beaches](https://kti.tehik.ee/valdkonnad/keskkonnatervis/suplusvesi) | `swimming-places/xml` | `swimming-places/water-quality/search?page=1&size=1000` |
 
-## Feed Frequency Notes
-
-Observed from source data and headers on **February 16, 2026**:
-- Response headers are `cache-control: no-store` and do not expose stable `ETag`/`Last-Modified` for reliable incremental polling.
-- Pool sample feed (`basseini_veeproovid_2026.xml`) shows near-daily additions:
-  - sample date range: `2026-01-05` to `2026-02-12`
-  - median gap between sampling days: `1` day
-- Beach sample feed (`supluskoha_veeproovid_2025.xml`) is strongly seasonal:
-  - sample date range: `2025-05-12` to `2025-10-02`
-  - median gap between sampling days: `1` day during season, sparse outside season
-
-Default polling optimization implemented:
-- metadata feeds: every 24h
-- pool sample feeds: every 30 minutes
-- beach sample feeds: every 30 minutes in May-October, otherwise every 24h
+- Each snapshot uses the individual facility UUID and the protocol sampling time, including its timezone. The pool system assessment date and seasonal beach class describe different events.
+- The first import links unique legacy names and verified renamed sites to KTI UUIDs. It establishes a baseline without historical push alerts. Existing samples and favorites remain. Sites without a published test have no current status.
+- KTI supplies the latest protocol summary and optional public comment. The sync retains those snapshots over time. It does not reconstruct intervening tests or individual measurements.
+- The API validates complete pages before replacing a register’s current statuses in one transaction. `SourceSyncState` tracks four non-yearly feeds with year 0. Failed imports are retried. Web and mobile refresh active views every five minutes.
 
 ## Production Scheduling (Vercel-Friendly)
 
@@ -450,7 +429,7 @@ This repository is an actively implemented MVP, not just a scaffold.
 
 Implemented now:
 - Live API-backed web and mobile list/search flows
-- XML sync with per-feed interval optimization and change detection
+- KTI register sync with per-feed change detection
 - Production-ready external scheduler flow via GitHub Actions (`POST /water-quality/sync`)
 - Normalized PostgreSQL schema with Prisma migrations and seed data
 - Metrics endpoint and compact metrics UI (with persisted visibility preferences)
@@ -459,7 +438,7 @@ Implemented now:
 - Status-first place cards:
   - clear GOOD/BAD/UNKNOWN visual hierarchy
   - BAD details expand inline
-  - direct link to full Terviseamet report (`frontpage/show?id=...`)
+  - direct link to full Terviseamet report on KTI
 - API hardening for sync trigger (token + rate limiting)
 - Additional hardening: feed host allowlist + HTTPS-only, production-safe sync auth behavior, baseline security headers
 - Docker/devcontainer setup and OSS governance docs

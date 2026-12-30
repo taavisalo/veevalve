@@ -12,3 +12,4 @@ export * from './search/fuzzy';
 export * from './geo/distance';
 export * from './geo/lest97';
 export * from './quality/live-refresh';
+export * from './quality/kti';
