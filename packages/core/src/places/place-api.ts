@@ -9,6 +9,7 @@ export interface PlaceApiRow {
   id: string;
   externalId: string;
   type: PlaceType;
+  searchAliases?: string[];
   name: string;
   municipality: string;
   address: string | null;
@@ -63,6 +64,7 @@ const toPlaceWithLatestReading = (row: PlaceApiRow): PlaceWithLatestReading => (
   id: row.id,
   externalId: row.externalId,
   type: row.type,
+  searchAliases: row.searchAliases,
   nameEt: row.name,
   nameEn: row.name,
   municipality: row.municipality,

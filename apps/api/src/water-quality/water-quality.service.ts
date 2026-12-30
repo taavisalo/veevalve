@@ -2,8 +2,15 @@ import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { SourceFileKind, type QualityStatus } from '@prisma/client';
-import { parseKtiPage, parseKtiLocations, joinKtiRegister } from '@veevalve/core';
-import { importKtiRegister } from './kti-import';
+import {
+  parseKtiPage,
+  parseKtiLocations,
+  joinKtiRegister,
+  parseKtiProtocolPage,
+  ktiPoolAliases,
+  type KtiPlace,
+} from '@veevalve/core';
+import { importKtiRegister, replaceKtiPoints } from './kti-import';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { WebPushService } from '../web-push/web-push.service';
@@ -29,6 +36,7 @@ const registers = [
   },
 ] as const;
 interface FeedDescriptor {
+  scope?: string;
   fileKind: SourceFileKind;
   url: string;
 }
@@ -44,6 +52,8 @@ interface FetchLikeResponse {
 }
 
 export interface SyncSummary {
+  aliasFeedsChecked: number;
+  aliasFeedsFailed: number;
   feedsChecked: number;
   feedsFailed: number;
   feedsChanged: number;
@@ -118,6 +128,8 @@ export class WaterQualityService {
 
   private async runSyncFromTerviseamet(options: { force?: boolean }): Promise<SyncSummary> {
     const summary: SyncSummary = {
+      aliasFeedsChecked: 0,
+      aliasFeedsFailed: 0,
       feedsChecked: 0,
       feedsFailed: 0,
       feedsUnchanged: 0,
@@ -129,6 +141,7 @@ export class WaterQualityService {
       sampleRowsInserted: 0,
       statusChanges: 0,
     };
+    let pools: KtiPlace[] = [];
     for (const register of registers) {
       const { type, locations, samples, xml, quality } = register;
       const metadata = { fileKind: locations, url: `${API}/${xml}/xml` };
@@ -182,13 +195,27 @@ export class WaterQualityService {
           [
             locations,
             this.hash(
-              sorted.map(({ id, name, address, coordinate, sourceUrl }) => ({
-                id,
-                name,
-                address,
-                coordinate,
-                sourceUrl,
-              })),
+              sorted.map(
+                ({
+                  id,
+                  name,
+                  displayName,
+                  facilityName,
+                  samplingPoints,
+                  address,
+                  coordinate,
+                  sourceUrl,
+                }) => ({
+                  displayName,
+                  facilityName,
+                  samplingPoints,
+                  id,
+                  name,
+                  address,
+                  coordinate,
+                  sourceUrl,
+                }),
+              ),
             ),
           ],
           [samples, this.hash(sorted.map(({ id, reading }) => ({ id, reading })))],
@@ -228,6 +255,7 @@ export class WaterQualityService {
             ...response.headers,
           });
         }
+        if (type === 'POOL') pools = rows;
         summary.feedsChanged += changed.length;
         summary.feedsUnchanged += 2 - changed.length;
       } catch (error) {
@@ -238,7 +266,94 @@ export class WaterQualityService {
         );
       }
     }
+    // Enrich only after both quality registers have published.
+    if (pools.length) {
+      try {
+        const result = await this.refreshPoolAliases(pools);
+        summary.aliasFeedsChecked = result.checked;
+        summary.aliasFeedsFailed = result.failed;
+      } catch (error) {
+        this.logger.error(
+          'KTI alias refresh failed',
+          error instanceof Error ? error.stack : undefined,
+        );
+        summary.aliasFeedsFailed++;
+      }
+    }
     return summary;
+  }
+
+  async refreshPoolAliases(pools: KtiPlace[], limit = 10) {
+    const fileKind = SourceFileKind.POOL_FACILITIES;
+    const states = await this.prisma.sourceSyncState.findMany({
+      where: { fileKind, source: 'TERVISEAMET_KTI', year: 0 },
+    });
+    const byId = new Map(states.map((state) => [state.scope, state]));
+    const checkedAt = (id: string) => byId.get(id)?.lastCheckedAt?.getTime() ?? 0;
+    const ids = [...new Set(pools.flatMap((p) => (p.facilityId ? [p.facilityId] : [])))]
+      .filter((id) => Date.now() - checkedAt(id) > (byId.get(id)?.lastError ? 3600000 : 86400000))
+      .sort((a, b) => checkedAt(a) - checkedAt(b))
+      .slice(0, limit);
+    let failed = 0;
+    let checked = 0;
+    const deadline = Date.now() + 30000;
+    for (const id of ids) {
+      if (Date.now() >= deadline) break;
+      checked++;
+      const feed = {
+        fileKind,
+        scope: id,
+        url: API + '/swimming-pools/' + id + '/test-protocol-data/search?page=1&size=1000',
+      };
+      try {
+        const pages: ReturnType<typeof parseKtiProtocolPage>[] = [];
+        let headers;
+        for (let page = 1; page <= (pages[0]?.totalPages ?? 1); page++) {
+          const url = new URL(feed.url);
+          url.searchParams.set('page', String(page));
+          const response = await this.fetchFeed({ ...feed, url: url.href }, (body) =>
+            parseKtiProtocolPage(body, id, page),
+          );
+          if (!response) break;
+          headers ??= response.headers;
+          pages.push(response.data);
+        }
+        const members = pools
+          .filter((p) => p.facilityId === id)
+          .map((p) => p.id)
+          .sort();
+        const points = ktiPoolAliases(pages).filter((point) => members.includes(point.id));
+        const contentHash = this.hash({ members, points });
+        const markChanged = byId.get(id)?.contentHash !== contentHash;
+        if (markChanged) {
+          await this.prisma.$transaction(async (tx) => {
+            const places = await tx.place.findMany({
+              where: { ktiId: { in: members } },
+              select: { id: true, ktiId: true },
+            });
+            if (places.length !== members.length) throw new Error('Missing KTI pool');
+            const placeIds = new Map(places.map((p) => [p.ktiId, p.id]));
+            await replaceKtiPoints(
+              tx,
+              [...placeIds.values()],
+              points.map((p) => ({ placeId: placeIds.get(p.id)!, name: p.name })),
+            );
+          });
+        }
+        await this.recordFeedState({
+          descriptor: feed,
+          statusCode: 200,
+          error: null,
+          contentHash,
+          markChanged,
+          ...headers,
+        });
+      } catch (error) {
+        failed++;
+        this.logger.warn('KTI alias refresh failed for ' + id + ': ' + String(error));
+      }
+    }
+    return { checked, failed };
   }
 
   private hash(data: unknown) {
@@ -427,7 +542,7 @@ export class WaterQualityService {
     contentHash?: string;
     markChanged?: boolean;
   }) {
-    const { fileKind, url } = args.descriptor;
+    const { fileKind, url, scope = '' } = args.descriptor;
     const now = new Date();
     const data = {
       source: 'TERVISEAMET_KTI' as const,
@@ -442,8 +557,8 @@ export class WaterQualityService {
       lastModified: args.lastModified,
     };
     await this.prisma.sourceSyncState.upsert({
-      where: { fileKind_year: { fileKind, year: 0 } },
-      create: { fileKind, year: 0, ...data },
+      where: { fileKind_year_scope: { fileKind, year: 0, scope } },
+      create: { fileKind, year: 0, scope, ...data },
       update: data,
     });
   }

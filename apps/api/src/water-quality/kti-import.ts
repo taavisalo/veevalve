@@ -68,7 +68,9 @@ export async function importKtiRegister(prisma: PrismaService, type: PlaceType, 
         return {
           id,
           ktiId: row.id,
-          name: row.name,
+          name: row.displayName ?? row.name,
+          ktiName: row.name,
+          facilityName: row.facilityName,
           address: row.address,
           municipality: municipality(row.address),
           url: row.sourceUrl,
@@ -80,10 +82,11 @@ export async function importKtiRegister(prisma: PrismaService, type: PlaceType, 
       });
       // Keep the original Place.id, externalId and externalKey on linked VTI records.
       await tx.$executeRaw`
-    INSERT INTO "Place" AS p (id,"ktiId","externalId","externalKey",type,"nameEt","nameEn",municipality,"addressEt","addressEn","sourceUrl","coordinateX","coordinateY",latitude,longitude,"updatedAt")
-    SELECT id,"ktiId","ktiId",${type + ':'} || "ktiId",${type}::"PlaceType",name,name,municipality,address,address,url,x,y,latitude,longitude,now()
-    FROM jsonb_to_recordset(${JSON.stringify(places)}::jsonb) AS r(id text,"ktiId" text,name text,municipality text,address text,url text,x float8,y float8,latitude float8,longitude float8)
+    INSERT INTO "Place" AS p (id,"ktiId","externalId","externalKey",type,"nameEt","nameEn","ktiName","facilityName",municipality,"addressEt","addressEn","sourceUrl","coordinateX","coordinateY",latitude,longitude,"updatedAt")
+    SELECT id,"ktiId","ktiId",${type + ':'} || "ktiId",${type}::"PlaceType",name,name,"ktiName","facilityName",municipality,address,address,url,x,y,latitude,longitude,now()
+    FROM jsonb_to_recordset(${JSON.stringify(places)}::jsonb) AS r(id text,"ktiId" text,name text,"ktiName" text,"facilityName" text,municipality text,address text,url text,x float8,y float8,latitude float8,longitude float8)
     ON CONFLICT (id) DO UPDATE SET "ktiId"=EXCLUDED."ktiId","nameEt"=EXCLUDED."nameEt","nameEn"=EXCLUDED."nameEn",
+      "ktiName"=EXCLUDED."ktiName","facilityName"=EXCLUDED."facilityName",
       "addressEt"=COALESCE(EXCLUDED."addressEt",p."addressEt"), "addressEn"=COALESCE(EXCLUDED."addressEn",p."addressEn"),
       municipality=CASE WHEN EXCLUDED."addressEt" IS NULL THEN p.municipality ELSE EXCLUDED.municipality END,
       "coordinateX"=COALESCE(EXCLUDED."coordinateX",p."coordinateX"),"coordinateY"=COALESCE(EXCLUDED."coordinateY",p."coordinateY"),
@@ -91,6 +94,20 @@ export async function importKtiRegister(prisma: PrismaService, type: PlaceType, 
       "sourceUrl"=EXCLUDED."sourceUrl","updatedAt"=now()
   `;
       const ids = new Map(places.map((p) => [p.ktiId, p.id]));
+      // Only current register entries can appear in searches without an assessment.
+      await tx.place.updateMany({
+        where: { type, ktiName: { not: null }, id: { notIn: places.map((p) => p.id) } },
+        data: { ktiName: null },
+      });
+      if (type === 'BEACH') {
+        await replaceKtiPoints(
+          tx,
+          [...ids.values()],
+          rows.flatMap((row) =>
+            (row.samplingPoints ?? []).map((name) => ({ placeId: ids.get(row.id)!, name })),
+          ),
+        );
+      }
       const transitions: Transition[] = [];
       const samples = rows.flatMap((row) => {
         const reading = row.reading;
@@ -106,7 +123,7 @@ export async function importKtiRegister(prisma: PrismaService, type: PlaceType, 
         ) {
           transitions.push({
             placeId,
-            name: row.name,
+            name: row.displayName ?? row.name,
             previous: before.latestStatus.status,
             current: reading.status,
           });
@@ -180,4 +197,25 @@ export async function importKtiRegister(prisma: PrismaService, type: PlaceType, 
     },
     { maxWait: 10000, timeout: 45000 },
   );
+}
+
+// KTI protocol labels do not have stable point IDs. Keep this namespace separate
+// from historical VTI points, which may be referenced by individual samples.
+export async function replaceKtiPoints(
+  tx: Prisma.TransactionClient,
+  placeIds: string[],
+  points: { placeId: string; name: string }[],
+) {
+  await tx.samplingPoint.deleteMany({
+    where: { placeId: { in: placeIds }, externalId: { startsWith: 'kti:point:' } },
+  });
+  if (points.length)
+    await tx.samplingPoint.createMany({
+      data: points.map(({ placeId, name }) => ({
+        placeId,
+        name,
+        externalId: 'kti:point:' + name.toLowerCase(),
+      })),
+      skipDuplicates: true,
+    });
 }

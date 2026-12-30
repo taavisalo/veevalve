@@ -16,6 +16,7 @@ export interface PlaceListResponse {
   externalId: string;
   type: PlaceType;
   name: string;
+  searchAliases?: string[];
   municipality: string;
   address: string | null;
   latitude: number | null;
@@ -98,6 +99,7 @@ interface PlaceRow {
   latitude: number | null;
   longitude: number | null;
   latestStatus: LatestStatusRow | null;
+  facilityName?: string | null;
   samplingPoints?: Array<{
     name: string;
     address: string | null;
@@ -166,6 +168,7 @@ const PLACE_BASE_SELECT = {
 
 const PLACE_WITH_SAMPLING_POINTS_SELECT = {
   ...PLACE_BASE_SELECT,
+  facilityName: true,
   samplingPoints: {
     select: {
       name: true,
@@ -325,6 +328,7 @@ export class PlacesService {
           ? [
               { nameEt: { contains: search, mode: 'insensitive' } },
               { nameEn: { contains: search, mode: 'insensitive' } },
+              { facilityName: { contains: search, mode: 'insensitive' } },
               { municipality: { contains: search, mode: 'insensitive' } },
               { addressEt: { contains: search, mode: 'insensitive' } },
               { addressEn: { contains: search, mode: 'insensitive' } },
@@ -346,11 +350,14 @@ export class PlacesService {
                 status: query.status,
               },
             }
-          : {
-              isNot: null,
-            },
+          : search
+            ? undefined
+            : { isNot: null },
+        AND: search
+          ? { OR: [{ latestStatus: { isNot: null } }, { ktiName: { not: null } }] }
+          : undefined,
       },
-      select: PLACE_BASE_SELECT,
+      select: search ? PLACE_WITH_SAMPLING_POINTS_SELECT : PLACE_BASE_SELECT,
       skip: offset,
       take: limit,
       orderBy,
@@ -663,8 +670,10 @@ export class PlacesService {
     const shouldRunStrictSearch = search.includes(' ') || strictTokens.length >= 2;
     const compactAliasRules = this.extractCompactAliasRules(search);
 
-    const typeFilter = type ? Prisma.sql`AND p.type = ${type}` : Prisma.empty;
-    const statusFilter = status ? Prisma.sql`AND ls.status = ${status}` : Prisma.empty;
+    const typeFilter = type ? Prisma.sql`AND p.type = ${type}::"PlaceType"` : Prisma.empty;
+    const statusFilter = status
+      ? Prisma.sql`AND ls.status = ${status}::"QualityStatus"`
+      : Prisma.empty;
 
     if (shouldRunStrictSearch) {
       const strictRankedRows = await this.findStrictRankedPlaceIds({
@@ -744,6 +753,7 @@ export class PlacesService {
             similarity(lower(p."nameEt"), lower(${search})) > ${threshold}
             OR similarity(lower(p."nameEn"), lower(${search})) > ${threshold}
             OR lower(p."nameEt") LIKE '%' || lower(${search}) || '%'
+            OR lower(p."facilityName") LIKE '%' || lower(${search}) || '%'
             OR lower(p."nameEn") LIKE '%' || lower(${search}) || '%'
             OR lower(p."municipality") LIKE '%' || lower(${search}) || '%'
             OR lower(coalesce(p."addressEt", '')) LIKE '%' || lower(${search}) || '%'
@@ -761,7 +771,7 @@ export class PlacesService {
         SELECT p.id
         FROM "candidatePlaceIds" cp
         INNER JOIN "Place" p ON p.id = cp.id
-        INNER JOIN "PlaceLatestStatus" ls ON ls."placeId" = p.id
+        LEFT JOIN "PlaceLatestStatus" ls ON ls."placeId" = p.id
         LEFT JOIN LATERAL (
           SELECT
             MAX(similarity(lower(sp.name), lower(${search}))) AS "nameSimilarity",
@@ -772,7 +782,7 @@ export class PlacesService {
           FROM "SamplingPoint" sp
           WHERE sp."placeId" = p.id
         ) spx ON TRUE
-        WHERE TRUE
+        WHERE (ls."placeId" IS NOT NULL OR p."ktiName" IS NOT NULL)
         ${typeFilter}
         ${statusFilter}
         ORDER BY (
@@ -794,7 +804,7 @@ export class PlacesService {
           + CASE WHEN coalesce(spx."nameContainsMatch", 0) = 1 THEN 0.3 ELSE 0 END
           + CASE WHEN coalesce(spx."addressContainsMatch", 0) = 1 THEN 0.1 ELSE 0 END
         ) DESC,
-        ls."sampledAt" DESC,
+        ls."sampledAt" DESC NULLS LAST,
         p."nameEt" ASC
         LIMIT ${limit}
         OFFSET ${offset}
@@ -827,7 +837,7 @@ export class PlacesService {
     const rows = await this.prisma.$queryRaw<RankedPlaceId[]>(Prisma.sql`
       SELECT p.id
       FROM "Place" p
-      INNER JOIN "PlaceLatestStatus" ls ON ls."placeId" = p.id
+      LEFT JOIN "PlaceLatestStatus" ls ON ls."placeId" = p.id
       LEFT JOIN LATERAL (
         SELECT string_agg(left(token, 1), '') AS value
         FROM regexp_split_to_table(
@@ -841,10 +851,10 @@ export class PlacesService {
         ) AS token
         WHERE token <> ''
       ) initials ON TRUE
-      WHERE (${Prisma.join(aliasClauses, ' OR ')})
+      WHERE (ls."placeId" IS NOT NULL OR p."ktiName" IS NOT NULL) AND (${Prisma.join(aliasClauses, ' OR ')})
       ${typeFilter}
       ${statusFilter}
-      ORDER BY ls."sampledAt" DESC, p."nameEt" ASC
+      ORDER BY ls."sampledAt" DESC NULLS LAST, p."nameEt" ASC
       LIMIT ${limit}
       OFFSET ${offset}
     `);
@@ -940,6 +950,8 @@ export class PlacesService {
       (
         lower(p."nameEt")
         || ' '
+        || lower(coalesce(p."facilityName",''))
+        || ' '
         || lower(p."nameEn")
         || ' '
         || lower(p."municipality")
@@ -961,7 +973,7 @@ export class PlacesService {
     const rankedRows = await this.prisma.$queryRaw<RankedPlaceId[]>(Prisma.sql`
       SELECT p.id
       FROM "Place" p
-      INNER JOIN "PlaceLatestStatus" ls ON ls."placeId" = p.id
+      LEFT JOIN "PlaceLatestStatus" ls ON ls."placeId" = p.id
       LEFT JOIN LATERAL (
         SELECT
           MAX(CASE WHEN lower(sp.name) LIKE '%' || lower(${search}) || '%' THEN 1 ELSE 0 END) AS "nameContainsMatch",
@@ -973,7 +985,7 @@ export class PlacesService {
         FROM "SamplingPoint" sp
         WHERE sp."placeId" = p.id
       ) spx ON TRUE
-      WHERE (
+      WHERE (ls."placeId" IS NOT NULL OR p."ktiName" IS NOT NULL) AND (
         lower(p."nameEt") LIKE '%' || lower(${search}) || '%'
         OR lower(p."nameEn") LIKE '%' || lower(${search}) || '%'
         OR lower(p."municipality") LIKE '%' || lower(${search}) || '%'
@@ -996,7 +1008,7 @@ export class PlacesService {
         + CASE WHEN coalesce(spx."addressContainsMatch", 0) = 1 THEN 0.4 ELSE 0 END
         + CASE WHEN ${allStrictTokensMatch} THEN 1.1 ELSE 0 END
       ) DESC,
-      ls."sampledAt" DESC,
+      ls."sampledAt" DESC NULLS LAST,
       p."nameEt" ASC
       LIMIT ${limit}
       OFFSET ${offset}
@@ -1033,6 +1045,7 @@ export class PlacesService {
       municipality: string;
       addressEt: string | null;
       addressEn: string | null;
+      facilityName?: string | null;
       samplingPoints?: Array<{ name: string; address: string | null }>;
     },
   >(places: T[], search: string): T[] {
@@ -1051,6 +1064,7 @@ export class PlacesService {
       const searchable = [
         place.nameEt,
         place.nameEn,
+        place.facilityName ?? '',
         place.municipality,
         place.addressEt ?? '',
         place.addressEn ?? '',
@@ -1110,6 +1124,14 @@ export class PlacesService {
       id: place.id,
       externalId: place.externalId,
       type: place.type,
+      searchAliases: place.samplingPoints
+        ? [
+            ...new Set([
+              ...(place.facilityName ? [place.facilityName] : []),
+              ...place.samplingPoints.map((point) => point.name),
+            ]),
+          ]
+        : undefined,
       name: locale === 'en' ? place.nameEn : place.nameEt,
       municipality: place.municipality,
       address: locale === 'en' ? (place.addressEn ?? null) : (place.addressEt ?? null),

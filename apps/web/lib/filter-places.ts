@@ -15,7 +15,14 @@ export const filterPlaces = ({ places, type = 'ALL', status = 'ALL', search }: F
     const statusMatches =
       status === 'ALL' ? true : (place.latestReading?.status ?? 'UNKNOWN') === status;
     const searchMatches = normalizedSearch
-      ? [place.nameEt, place.nameEn, place.municipality, place.addressEt, place.addressEn]
+      ? [
+          place.nameEt,
+          place.nameEn,
+          place.municipality,
+          place.addressEt,
+          place.addressEn,
+          ...(place.searchAliases ?? []),
+        ]
           .filter(Boolean)
           .some((candidate) => candidate?.toLowerCase().includes(normalizedSearch))
       : true;

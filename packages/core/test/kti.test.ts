@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { parseKtiPage, parseKtiLocations, joinKtiRegister } from '../src/quality/kti';
+import {
+  parseKtiProtocolPage,
+  ktiPoolAliases,
+  parseKtiPage,
+  parseKtiLocations,
+  joinKtiRegister,
+} from '../src/quality/kti';
 import { isKtiReportUrl } from '../src/places/place-api';
 
 const id = '11111111-1111-1111-1111-111111111111';
@@ -76,8 +82,62 @@ describe('KTI public registers', () => {
     ).toThrow();
     expect(() => joinKtiRegister([{ ...parsed, totalPages: 2 }], new Map())).toThrow();
     expect(() =>
-      joinKtiRegister([{ ...parsed, totalElements: 2, places: [...parsed.places, ...parsed.places] }], new Map()),
+      joinKtiRegister(
+        [{ ...parsed, totalElements: 2, places: [...parsed.places, ...parsed.places] }],
+        new Map(),
+      ),
     ).toThrow();
     expect(() => parseKtiLocations('<html>error</html>', 'POOL')).toThrow();
+  });
+});
+
+describe('KTI display names and aliases', () => {
+  it.each([
+    ['45915597-6567-49e3-9373-25d14964d58a', 'MyFitness Ülemiste City massaažibassein'],
+    ['3ddd117a-8745-48a5-892c-ee51f2d3fa01', 'MyFitness Ülemiste City lastebassein'],
+    ['69093130-9ef9-4346-930c-2ed2a3e504f2', 'MyFitness Ülemiste City suur bassein'],
+    ['34041279-fcc4-4c8e-9b2d-0b60c8789519', 'Kose Spordimaja massaažibassein'],
+  ])('keeps the display correction for %s across source changes', (key, displayName) => {
+    for (const name of ['massaa?ibassein', 'Updated source name']) {
+      const row = { ...pool, id: key, name, relatedSwimmingPool: { id: parent, name: 'Venue ' } };
+      expect(parseKtiPage(page(row), 'POOL', 1).places[0]).toMatchObject({
+        name,
+        displayName,
+        facilityName: 'Venue',
+      });
+      expect(parseKtiPage(page({ ...row, id }), 'POOL', 1).places[0]?.displayName).toBeUndefined();
+    }
+  });
+
+  it('only indexes distinct pool-specific labels from complete reports', () => {
+    const report = (poolId: string, ...samplingPointNames: string[]) => ({
+      swimmingPool: { id: parent, poolSystem: { pool: { id: poolId } } },
+      samplingPointNames,
+    });
+    const body = JSON.stringify({
+      testProtocols: [
+        report(id, 'Aura  bassein', 'Aura bassein', 'WC kraan', 'Toitevesi', 'Shared'),
+        report(parent, 'shared', 'Suur bassein'),
+      ],
+      page: 1,
+      totalPages: 1,
+      totalElements: 2,
+    });
+    const parsed = parseKtiProtocolPage(body, parent, 1);
+    expect(ktiPoolAliases([parsed])).toEqual([
+      { id, name: 'Aura bassein' },
+      { id: parent, name: 'Suur bassein' },
+    ]);
+    expect(() => parseKtiProtocolPage(body, id, 1)).toThrow();
+    expect(() => ktiPoolAliases([{ ...parsed, totalPages: 2 }])).toThrow();
+    expect(() => ktiPoolAliases([{ ...parsed, totalElements: 3 }])).toThrow();
+  });
+
+  it('reads beach point names without replacing the registered beach name', () => {
+    const xml =
+      '<SwimmingPlaces><SwimmingPlace><Id>' +
+      id +
+      '</Id><RelatedSamplingPoints><SamplingPoint><Name>Muul</Name></SamplingPoint></RelatedSamplingPoints></SwimmingPlace></SwimmingPlaces>';
+    expect(parseKtiLocations(xml, 'BEACH').get(id)?.samplingPoints).toEqual(['Muul']);
   });
 });

@@ -457,7 +457,10 @@ const App = () => {
               primary: address,
             }) * 0.95
           : 0;
-        const nameMatched = containsSearchTerm(name, normalizedSearch);
+        const aliasMatched = place.searchAliases?.some((alias) =>
+          containsSearchTerm(alias, normalizedSearch),
+        );
+        const nameMatched = containsSearchTerm(name, normalizedSearch) || aliasMatched;
         const municipalityMatched = containsSearchTerm(place.municipality, normalizedSearch);
         const addressMatched = containsSearchTerm(address, normalizedSearch);
 
@@ -475,7 +478,7 @@ const App = () => {
           place,
           name,
           address,
-          score: Math.max(nameScore, addressScore),
+          score: Math.max(nameScore, addressScore, aliasMatched ? 0.95 : 0),
           matchedBy,
         };
       })

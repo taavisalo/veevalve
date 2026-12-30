@@ -2,7 +2,15 @@ import { XMLParser } from 'fast-xml-parser';
 import type { PlaceType, QualityStatus } from '../types';
 import type { Lest97Coordinate } from '../geo/lest97';
 
+const poolDisplayNames = new Map([
+  ['45915597-6567-49e3-9373-25d14964d58a', 'MyFitness Ülemiste City massaažibassein'],
+  ['3ddd117a-8745-48a5-892c-ee51f2d3fa01', 'MyFitness Ülemiste City lastebassein'],
+  ['69093130-9ef9-4346-930c-2ed2a3e504f2', 'MyFitness Ülemiste City suur bassein'],
+  ['34041279-fcc4-4c8e-9b2d-0b60c8789519', 'Kose Spordimaja massaažibassein'],
+]);
+
 export interface KtiLocation {
+  samplingPoints?: string[];
   address?: string;
   coordinate?: Lest97Coordinate;
 }
@@ -10,6 +18,9 @@ export interface KtiLocation {
 export interface KtiPlace extends KtiLocation {
   id: string;
   name: string;
+  displayName?: string;
+  facilityName?: string;
+  facilityId?: string;
   sourceUrl: string;
   reading?: {
     sampledAt: Date;
@@ -60,7 +71,14 @@ export function parseKtiLocations(xml: string, type: PlaceType): Map<string, Kti
       coordinate: x > 6300000 && x < 6700000 && y > 300000 && y < 800000 ? { x, y } : undefined,
     };
     if (!pools) {
-      locations.set(uuid(facility.Id), location);
+      const points = list(list(facility.RelatedSamplingPoints)[0]?.SamplingPoint);
+      locations.set(uuid(facility.Id), {
+        ...location,
+        samplingPoints: points.flatMap((point) => {
+          const name = text(point.Name)?.replaceAll('&amp;', '&');
+          return name ? [name] : [];
+        }),
+      });
       continue;
     }
     for (const system of list(list(facility.PoolSystems)[0]?.PoolSystem)) {
@@ -105,6 +123,9 @@ export function parseKtiPage(json: string, type: PlaceType, page: number) {
     const place: KtiPlace = {
       id,
       name,
+      displayName: pools ? poolDisplayNames.get(id) : undefined,
+      facilityId: pools ? reportId : undefined,
+      facilityName: pools ? text(object(row.relatedSwimmingPool).name) : undefined,
       address: text(row.address),
       sourceUrl: `https://kti.tehik.ee/valdkonnad/keskkonnatervis/${section}/${reportId}`,
     };
@@ -149,6 +170,62 @@ export function joinKtiRegister(
       ...place,
       address: place.address ?? location?.address,
       coordinate: location?.coordinate,
+      samplingPoints: location?.samplingPoints,
     };
   });
+}
+
+// A protocol may also list the supply water, a tap or a shower shared by multiple pools.
+export function parseKtiProtocolPage(body: string, facilityId: string, page: number) {
+  const data = object(JSON.parse(body));
+  const { testProtocols, totalPages, totalElements } = data;
+  if (
+    !Array.isArray(testProtocols) ||
+    data.page !== page ||
+    typeof totalElements !== 'number' ||
+    !Number.isSafeInteger(totalElements) ||
+    totalElements < testProtocols.length ||
+    typeof totalPages !== 'number' ||
+    !Number.isSafeInteger(totalPages) ||
+    totalPages > 100 ||
+    totalPages < (totalElements === 0 ? 0 : page) ||
+    (totalElements > 0 && !testProtocols.length)
+  )
+    throw new Error('Invalid KTI protocol page');
+  const points = testProtocols.flatMap((item: unknown) => {
+    const protocol = object(item);
+    const facility = object(protocol.swimmingPool);
+    if (uuid(facility.id) !== facilityId || !Array.isArray(protocol.samplingPointNames))
+      throw new Error('Unexpected KTI sampling point');
+    const pool = object(facility.poolSystem).pool;
+    if (!pool) return [];
+    const id = uuid(object(pool).id);
+    return protocol.samplingPointNames.flatMap((label: unknown) => {
+      const name = text(label)?.normalize('NFC').replace(/\s+/gu, ' ');
+      return name && !/kraan|toitevesi|duš|\bwc\b|\?|�/iu.test(name) ? [{ id, name }] : [];
+    });
+  });
+  return { points, totalPages, totalElements, count: testProtocols.length };
+}
+
+export function ktiPoolAliases(pages: ReturnType<typeof parseKtiProtocolPage>[]) {
+  const first = pages[0];
+  if (
+    !first ||
+    Math.max(1, first.totalPages) !== pages.length ||
+    pages.some(
+      (p) => p.totalElements !== first.totalElements || p.totalPages !== first.totalPages,
+    ) ||
+    pages.reduce((n, p) => n + p.count, 0) !== first.totalElements
+  )
+    throw new Error('Incomplete KTI protocol history');
+  const unique = new Map<string, { id: string; name: string } | null>();
+  for (const point of pages.flatMap((p) => p.points)) {
+    const key = point.name.toLowerCase();
+    if (!unique.has(key)) unique.set(key, point);
+    else if (unique.get(key)?.id !== point.id) unique.set(key, null);
+  }
+  return [...unique.values()]
+    .filter((point) => point !== null)
+    .sort((a, b) => a.name.localeCompare(b.name, 'et'));
 }

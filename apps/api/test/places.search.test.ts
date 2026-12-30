@@ -97,9 +97,7 @@ describe('PlacesService search ranking', () => {
 
   it('does not run relaxed fallback for multi-word queries', async () => {
     const prisma = createPrismaMock();
-    prisma.$queryRaw
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([]);
+    prisma.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
 
     const service = new PlacesService(prisma as never);
     const rows = await service.listPlaces({
@@ -248,4 +246,31 @@ describe('PlacesService search ranking', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(prisma.$queryRaw).not.toHaveBeenCalled();
   });
+});
+
+it('matches a sampling point while keeping the registered name even without a test', async () => {
+  const prisma = createPrismaMock();
+  prisma.$queryRaw.mockResolvedValue([{ id: 'pool' }, { id: 'other' }]);
+  const place = {
+    id: 'pool',
+    type: 'POOL',
+    nameEt: 'Lõbustusbassein',
+    nameEn: 'Lõbustusbassein',
+    facilityName: 'Aura',
+    municipality: 'Tartu',
+    latestStatus: null,
+    samplingPoints: [{ name: 'Aura veepargi bassein', address: null }],
+  };
+  prisma.place.findMany.mockResolvedValue([place, { ...place, id: 'other', samplingPoints: [] }]);
+  const rows = await new PlacesService(prisma as never).listPlaces({
+    search: 'Aura veepargi bassein',
+    includeBadDetails: false,
+    locale: 'et',
+  });
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({
+    name: 'Lõbustusbassein',
+    searchAliases: ['Aura', 'Aura veepargi bassein'],
+  });
+  expect(rows[0]?.latestReading).toBeUndefined();
 });

@@ -37,8 +37,10 @@ const fixtures = (url: string) => {
 function setup() {
   const states = new Map<string, Record<string, unknown>>();
   const sourceSyncState = {
-    findMany: async ({ where }: { where: { fileKind: { in: string[] } } }) =>
-      where.fileKind.in.map((k) => states.get(k)).filter(Boolean),
+    findMany: async ({ where }: { where: { fileKind: string | { in: string[] } } }) =>
+      typeof where.fileKind === 'string'
+        ? [{ scope: id, lastCheckedAt: new Date() }]
+        : where.fileKind.in.map((k) => states.get(k)).filter(Boolean),
     upsert: async ({
       create,
       update,

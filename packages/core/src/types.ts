@@ -9,6 +9,7 @@ export type WaterSource = 'TERVISEAMET_XML' | 'TERVISEAMET_KTI';
 export interface Place {
   id: string;
   externalId: string;
+  searchAliases?: string[];
   nameEt: string;
   nameEn: string;
   type: PlaceType;

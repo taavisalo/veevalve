@@ -67,6 +67,8 @@ model Place {
   externalId     String
   externalKey    String                   @unique
   ktiId          String?                  @unique
+  ktiName        String?
+  facilityName   String?
   nameEt         String
   nameEn         String
   type           PlaceType
@@ -312,7 +314,8 @@ model SourceSyncState {
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 
-  @@unique([fileKind, year])
+  scope          String          @default("")
+  @@unique([fileKind, year, scope])
   @@index([lastCheckedAt(sort: Desc)])
 }
 

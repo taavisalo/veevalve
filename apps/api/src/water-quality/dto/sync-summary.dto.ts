@@ -1,6 +1,14 @@
 import { ApiProperty } from '@nestjs/swagger';
 
 export class SyncSummaryDto {
+  @ApiProperty({
+    description: 'Pool facility protocol histories checked separately for search aliases.',
+  })
+  aliasFeedsChecked!: number;
+
+  @ApiProperty({ description: 'Failed alias refreshes. Existing aliases are retained.' })
+  aliasFeedsFailed!: number;
+
   @ApiProperty({ description: 'Number of feeds checked in this run.', example: 4 })
   feedsChecked!: number;
 

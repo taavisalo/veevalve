@@ -8,7 +8,7 @@ export class PlaceLatestReadingResponseDto {
   })
   sampledAt!: string;
 
-  @ApiPropertyOptional({description:'Public source report for this assessment.'})
+  @ApiPropertyOptional({ description: 'Public source report for this assessment.' })
   sourceUrl?: string;
 
   @ApiProperty({
@@ -57,6 +57,12 @@ export class PlaceListResponseDto {
     example: 'SPA Georg Ots veekeskus',
   })
   name!: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Facility and sampling point aliases in search results.',
+  })
+  searchAliases?: string[];
 
   @ApiProperty({
     description: 'Municipality.',
